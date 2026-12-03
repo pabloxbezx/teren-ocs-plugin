@@ -56,6 +56,13 @@ DWG, and every action is a single Undo step. Interface in English or Czech.
 </tr>
 </table>
 
+## What's new in 1.4.2
+
+- **Fix: the Prospector closed when importing points.** In the import
+  preview, a point whose number already existed far away in the drawing
+  made the plugin run out of memory. The map now draws only the visible
+  part of the line to the duplicate.
+
 ## What's new in 1.4.1
 
 - **One localization system**: every text has its Czech and English form
@@ -263,7 +270,7 @@ Manager offers the right one.
 
 | Open CAD Studio | Terén |
 |---|---|
-| 2026.47 | 1.4.0 – 1.4.1 |
+| 2026.47 | 1.4.0 – 1.4.2 |
 | 2026.46 | 1.1.0 – 1.3.1 |
 | 2026.45 | 1.0.2 – 1.0.9 |
 | 2026.44 | 1.0.0 – 1.0.1 |

@@ -1559,6 +1559,33 @@ fn tabulka(ui: &mut egui::Ui, n: &mut NahledImportu, vyska: f32) {
     }
 }
 
+/// Úsek a–b oříznutý na obdélník (Liang–Barsky); `None`, když do něj nezasahuje.
+fn orizni_usek(a: Pos2, b: Pos2, r: Rect) -> Option<(Pos2, Pos2)> {
+    if !(a.x.is_finite() && a.y.is_finite() && b.x.is_finite() && b.y.is_finite()) {
+        return None;
+    }
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let (mut t0, mut t1) = (0.0f32, 1.0f32);
+    for (p, q) in [(-dx, a.x - r.left()), (dx, r.right() - a.x), (-dy, a.y - r.top()), (dy, r.bottom() - a.y)] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let t = q / p;
+            if p < 0.0 {
+                t0 = t0.max(t);
+            } else {
+                t1 = t1.min(t);
+            }
+            if t0 > t1 {
+                return None;
+            }
+        }
+    }
+    Some((Pos2::new(a.x + t0 * dx, a.y + t0 * dy), Pos2::new(a.x + t1 * dx, a.y + t1 * dy)))
+}
+
 fn mapka(ui: &mut egui::Ui, n: &NahledImportu) {
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 220.0), Sense::hover());
@@ -1612,9 +1639,15 @@ fn mapka(ui: &mut egui::Ui, n: &NahledImportu) {
         p.circle_filled(c, 1.8, barva);
     }
     if let Some((_, e)) = n.dup.ve_vykresu.first().map(|&(i, e)| (i, e)) {
-        for &(i, e2) in n.dup.ve_vykresu.iter() {
+        // velký soubor načtený podruhé = desetitisíce spojnic → jen vzorek
+        let krok = (n.dup.ve_vykresu.len() / 2000).max(1);
+        for &(i, e2) in n.dup.ve_vykresu.iter().step_by(krok) {
             if let (Some(a), Some(b)) = (n.vysledek.body.get(i), n.existujici.get(e2)) {
-                p.extend(egui::Shape::dashed_line(&[bod(a.x, a.y), bod(b.x, b.y)], Stroke::new(1.0, VIOLET), 2.0, 2.0));
+                // bod ve výkrese může ležet daleko mimo mapku (jiná soustava):
+                // čárkovaná čára by měla miliardy čárek → jen úsek v mapce
+                if let Some((a, b)) = orizni_usek(bod(a.x, a.y), bod(b.x, b.y), rect) {
+                    p.extend(egui::Shape::dashed_line(&[a, b], Stroke::new(1.0, VIOLET), 2.0, 2.0));
+                }
             }
         }
         let _ = e;
@@ -1898,4 +1931,21 @@ pub fn ukazka(cesta: &str, png: &str, sirka: f32, vyska: f32, filtr: &str) -> ef
             Ok(Box::new(App { slot, stav, snimek, snimkovano: false, snimku: 0 }))
         }),
     )
+}
+
+#[cfg(test)]
+mod testy_mapky {
+    use super::*;
+
+    #[test]
+    fn spojnice_daleko_mimo_mapku_se_orizne() {
+        let r = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(300.0, 220.0));
+        // duplicitní bod v mapce, bod výkresu ~1300 km daleko při obřím měřítku
+        let (a, b) = orizni_usek(Pos2::new(150.0, 110.0), Pos2::new(-4.0e11, 3.0e11), r).unwrap();
+        assert_eq!(a, Pos2::new(150.0, 110.0));
+        assert!(r.expand(0.01).contains(b));
+        assert!((b - a).length() < 400.0, "úsek nesmí být delší než mapka");
+        assert!(orizni_usek(Pos2::new(-10.0, -10.0), Pos2::new(-5.0, 500.0), r).is_none());
+        assert!(orizni_usek(Pos2::new(f32::NAN, 0.0), Pos2::new(1.0, 1.0), r).is_none());
+    }
 }
