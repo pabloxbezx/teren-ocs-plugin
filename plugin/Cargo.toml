@@ -1,6 +1,6 @@
 [package]
 name = "teren_plugin"
-version = "1.5.0"
+version = "1.5.1"
 edition = "2021"
 
 [lib]
@@ -18,7 +18,7 @@ required-features = ["ukazka"]
 teren_lang = { path = "../lang" }
 bincode = "1.3.3"
 eframe = { version = "0.36.2", default-features = false, features = ["glow", "default_fonts", "x11"] }
-ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "fe7adfcef1475a785961500cdce7965ce2fb0a2a", features = ["host"] }
+ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "b261dd3cec12fae011c9560deeac9fa09ecbc1a7", features = ["host"] }
 teren = { path = ".." }
 trasy = { path = "../trasy" }
 png = "0.17"

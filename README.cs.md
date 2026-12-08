@@ -7,7 +7,17 @@ ve výkrese, upravitelné a vždy jedním krokem Zpět.
 *English: [README.md](README.md)*
 
 > [!TIP]
-> ### 🆕 Novinky ve verzi 1.5.0 · 3. 12. 2026
+> ### 🆕 Novinky ve verzi 1.5.1 · 8. 12. 2026
+>
+> - **Pro Open CAD Studio 2026.49.** Terén 1.5.0 se v něm nenačte; Terén
+>   1.5.1 zase nepoběží v Open CAD Studiu 2026.48. Jiné změny nejsou.
+> - **Ruční instalace nebo aktualizace:** Open CAD Studio 2026.49 se při
+>   dalším spuštění zeptá, jestli načíst plugin nainstalovaný nebo
+>   aktualizovaný ručně (`nainstalovat.bat`). Povolte Terén, jinak se karta
+>   Terén neobjeví.
+
+> [!NOTE]
+> ### Novinky ve verzi 1.5.0 · 3. 12. 2026
 >
 > - **Pro Open CAD Studio 2026.48.** Starší Terén se v něm nenačte; Terén
 >   1.5.0 zase nepoběží v Open CAD Studiu 2026.47.
@@ -117,6 +127,7 @@ kontroluje, že obě strany používají stejný formát dat výkresu):
 
 | Open CAD Studio | Terén |
 |---|---|
+| 2026.49 | 1.5.1 |
 | 2026.48 | 1.5.0 |
 | 2026.47 | 1.4.0 – 1.4.2 |
 | 2026.46 | 1.1.0 – 1.3.1 |

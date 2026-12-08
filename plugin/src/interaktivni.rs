@@ -280,6 +280,7 @@ impl InteractiveCommand for EditacePovrchu {
                     submit_label: tr("Přidat bod", "Add point").into(),
                     cancel_label: tr("Zrušit", "Cancel").into(),
                     width: Some(340.0),
+                    validate_on_submit: false,
                 });
             }
             DruhEditace::OdebratBod => match self.povrch.nejblizsi_vrchol(x, y, r * 2.0) {
@@ -568,6 +569,7 @@ impl NovyBod {
             submit_label: tr("Vložit bod", "Insert point").into(),
             cancel_label: tr("Zrušit", "Cancel").into(),
             width: Some(340.0),
+            validate_on_submit: false,
         }
     }
 

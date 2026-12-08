@@ -3,13 +3,23 @@
 **Survey points, terrain surfaces and contours for [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio) – free and open source.**
 
 [![Latest release](https://img.shields.io/github/v/release/pabloxbezx/teren-ocs-plugin?label=release)](https://github.com/pabloxbezx/teren-ocs-plugin/releases/latest)
-[![Open CAD Studio 2026.48](https://img.shields.io/badge/Open%20CAD%20Studio-2026.48-2b6cb0)](https://github.com/HakanSeven12/OpenCADStudio/releases)
+[![Open CAD Studio 2026.49](https://img.shields.io/badge/Open%20CAD%20Studio-2026.49-2b6cb0)](https://github.com/HakanSeven12/OpenCADStudio/releases)
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](https://www.gnu.org/licenses/gpl-3.0.html)
 
 *Česky: [README.cs.md](README.cs.md)*
 
 > [!TIP]
-> ### 🆕 What's new in 1.5.0 · 3 December 2026
+> ### 🆕 What's new in 1.5.1 · 8 December 2026
+>
+> - **Open CAD Studio 2026.49.** Built for the current release; Terén 1.5.0
+>   does not load in it, and 1.5.1 does not run in 2026.48. No other changes.
+> - **Installing or updating by hand:** Open CAD Studio 2026.49 asks at the
+>   next start whether to load a plugin installed or updated by
+>   hand (`nainstalovat.bat`). Allow Terén, otherwise the Terén tab does not
+>   appear.
+
+> [!NOTE]
+> ### What's new in 1.5.0 · 3 December 2026
 >
 > - **Open CAD Studio 2026.48.** Built for the current release; older Terén
 >   releases do not load in it, and 1.5.0 does not run in 2026.47.
@@ -262,7 +272,7 @@ of surfaces to LandXML 1.2 or DXF and of points to text files.
 
 ## Try it in 2 minutes
 
-1. In Open CAD Studio 2026.48 open the **Plugin Manager**, find *Terén* and
+1. In Open CAD Studio 2026.49 open the **Plugin Manager**, find *Terén* and
    click Install. After a restart the **Terén** tab appears.
 2. Open the sample drawing
    [teren-sample.dwg](https://github.com/pabloxbezx/teren-ocs-plugin/raw/main/ukazka/teren-sample.dwg)
@@ -292,6 +302,7 @@ Manager offers the right one.
 
 | Open CAD Studio | Terén |
 |---|---|
+| 2026.49 | 1.5.1 |
 | 2026.48 | 1.5.0 |
 | 2026.47 | 1.4.0 – 1.4.2 |
 | 2026.46 | 1.1.0 – 1.3.1 |
