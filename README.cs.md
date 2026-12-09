@@ -7,7 +7,18 @@ ve výkrese, upravitelné a vždy jedním krokem Zpět.
 *English: [README.md](README.md)*
 
 > [!TIP]
-> ### 🆕 Novinky ve verzi 1.5.1 · 8. 12. 2026
+> ### 🆕 Novinky ve verzi 1.5.2 · 9. 12. 2026
+>
+> - **Nativní povrch OCS z povrchu Terénu** teď odpovídá povrchu Terénu
+>   přesně: Terén předá Open CAD Studiu své trojúhelníky (LANDXMLIMPORT),
+>   takže se přenesou úpravy, díry, hranice, max. délka hrany i jméno povrchu
+>   a nepřibudou žádné body navíc. Když import selže, použije Terén jako dřív
+>   CREATESURFACE z bodů a spojnic.
+> - **Zpět:** označení povrchů „jen pro zobrazení“ po otevření výkresu je
+>   jeden krok Zpět, ne jeden za každý povrch.
+
+> [!NOTE]
+> ### Novinky ve verzi 1.5.1 · 8. 12. 2026
 >
 > - **Pro Open CAD Studio 2026.49.** Terén 1.5.0 se v něm nenačte; Terén
 >   1.5.1 zase nepoběží v Open CAD Studiu 2026.48.
@@ -130,7 +141,7 @@ kontroluje, že obě strany používají stejný formát dat výkresu):
 
 | Open CAD Studio | Terén |
 |---|---|
-| 2026.49 | 1.5.1 |
+| 2026.49 | 1.5.1 – 1.5.2 |
 | 2026.48 | 1.5.0 |
 | 2026.47 | 1.4.0 – 1.4.2 |
 | 2026.46 | 1.1.0 – 1.3.1 |

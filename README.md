@@ -9,7 +9,18 @@
 *Česky: [README.cs.md](README.cs.md)*
 
 > [!TIP]
-> ### 🆕 What's new in 1.5.1 · 8 December 2026
+> ### 🆕 What's new in 1.5.2 · 9 December 2026
+>
+> - **Native OCS surface from a Terén surface** now keeps the Terén surface
+>   exactly: Terén passes its triangles to Open CAD Studio (LANDXMLIMPORT),
+>   so surface edits, holes, boundaries, the maximum edge length and the
+>   surface name carry over, and no extra points are added. If the import
+>   fails, Terén falls back to CREATESURFACE from the points and breaklines.
+> - **Undo:** marking surfaces as display-only after opening a drawing is now
+>   a single undo step instead of one per surface.
+
+> [!NOTE]
+> ### What's new in 1.5.1 · 8 December 2026
 >
 > - **Open CAD Studio 2026.49.** Built for the current release; Terén 1.5.0
 >   does not load in it, and 1.5.1 does not run in 2026.48.
@@ -305,7 +316,7 @@ Manager offers the right one.
 
 | Open CAD Studio | Terén |
 |---|---|
-| 2026.49 | 1.5.1 |
+| 2026.49 | 1.5.1 – 1.5.2 |
 | 2026.48 | 1.5.0 |
 | 2026.47 | 1.4.0 – 1.4.2 |
 | 2026.46 | 1.1.0 – 1.3.1 |
