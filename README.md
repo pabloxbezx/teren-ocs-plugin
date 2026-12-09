@@ -12,11 +12,14 @@
 > ### 🆕 What's new in 1.5.1 · 8 December 2026
 >
 > - **Open CAD Studio 2026.49.** Built for the current release; Terén 1.5.0
->   does not load in it, and 1.5.1 does not run in 2026.48. No other changes.
-> - **Installing or updating by hand:** Open CAD Studio 2026.49 asks at the
->   next start whether to load a plugin installed or updated by
->   hand (`nainstalovat.bat`). Allow Terén, otherwise the Terén tab does not
->   appear.
+>   does not load in it, and 1.5.1 does not run in 2026.48.
+> - **Native OCS surface** works again: Open CAD Studio 2026.49 opens a window
+>   for CREATESURFACE, so Terén now uses its command-line form
+>   (-CREATESURFACE).
+> - **Installing or updating by hand** (`nainstalovat.bat`): at the next start
+>   Open CAD Studio 2026.49 opens the Plugin Manager and marks Terén as
+>   changed. Approve Terén there and restart Open CAD Studio – until then the
+>   Terén tab does not appear.
 
 > [!NOTE]
 > ### What's new in 1.5.0 · 3 December 2026

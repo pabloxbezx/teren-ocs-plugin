@@ -254,7 +254,8 @@ pub fn vytvor(p: &mut dyn Prikazy, z: &Zadani) -> Result<String, String> {
         return Err(trf!("na nativní povrch OCS jsou potřeba aspoň 3 body (vybráno {})", "a native OCS surface needs at least 3 points ({} selected)", z.body.len()));
     }
     p.vyber(&z.body).map_err(|e| trf!("body nejde vybrat ({})", "the points cannot be selected ({})", e))?;
-    let mut k = p.krok(CommandRequest::Start { name: "CREATESURFACE".into() })?;
+    // Od OCS 2026.49 otevírá CREATESURFACE okno; kroky v příkazovém řádku má -CREATESURFACE.
+    let mut k = p.krok(CommandRequest::Start { name: "-CREATESURFACE".into() })?;
     let ceka_vyber = |k: &ocs_plugin_api::host::CommandOutcome| k.status == "waiting_input" && k.accepts.iter().any(|a| a == "selection");
     if ceka_vyber(&k) {
         k = p.krok(CommandRequest::Selection)?;
@@ -375,7 +376,7 @@ pub(crate) mod testy {
         let mut z = Zaznam(Vec::new(), vec![ceka(true), ceka(true), ceka(true), hotovo]);
         let zadani = Zadani { body: vec![Handle::new(1), Handle::new(2), Handle::new(3)], hrany: vec![Handle::new(9)], hranice: None };
         assert_eq!(vytvor(&mut z, &zadani).unwrap(), "Surface 1 created");
-        assert_eq!(z.0, ["vyber 3", "Start { name: \"CREATESURFACE\" }", "Selection", "vyber 1", "Selection", "Enter"]);
+        assert_eq!(z.0, ["vyber 3", "Start { name: \"-CREATESURFACE\" }", "Selection", "vyber 1", "Selection", "Enter"]);
         assert!(vytvor(&mut Zaznam(Vec::new(), Vec::new()), &Zadani::default()).is_err());
     }
 }

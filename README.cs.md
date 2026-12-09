@@ -10,11 +10,14 @@ ve výkrese, upravitelné a vždy jedním krokem Zpět.
 > ### 🆕 Novinky ve verzi 1.5.1 · 8. 12. 2026
 >
 > - **Pro Open CAD Studio 2026.49.** Terén 1.5.0 se v něm nenačte; Terén
->   1.5.1 zase nepoběží v Open CAD Studiu 2026.48. Jiné změny nejsou.
-> - **Ruční instalace nebo aktualizace:** Open CAD Studio 2026.49 se při
->   dalším spuštění zeptá, jestli načíst plugin nainstalovaný nebo
->   aktualizovaný ručně (`nainstalovat.bat`). Povolte Terén, jinak se karta
->   Terén neobjeví.
+>   1.5.1 zase nepoběží v Open CAD Studiu 2026.48.
+> - **Nativní povrch OCS** zase funguje: Open CAD Studio 2026.49 otevírá
+>   u CREATESURFACE okno, Terén proto používá jeho variantu pro příkazový
+>   řádek (-CREATESURFACE).
+> - **Ruční instalace nebo aktualizace** (`nainstalovat.bat`): při dalším
+>   spuštění otevře Open CAD Studio 2026.49 Správce pluginů s hláškou
+>   „Neshoda otisku“. Klikněte u Terénu na **Znovu schválit** a Open CAD
+>   Studio restartujte – do té doby se karta Terén neobjeví.
 
 > [!NOTE]
 > ### Novinky ve verzi 1.5.0 · 3. 12. 2026
