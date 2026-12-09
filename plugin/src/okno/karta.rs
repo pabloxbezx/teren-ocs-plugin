@@ -310,8 +310,8 @@ impl Okno {
             }
             if tlacitko(ui, Some(ik!("ter_povrch_novy")), tr("Nativní povrch OCS z tohoto", "Native OCS surface from this"), false)
                 .on_hover_text(tr(
-                    "Body, spojnice a první hranici povrchu předá příkazu CREATESURFACE. Povrch Terénu zůstane jako záloha.",
-                    "Passes the surface's points, breaklines and first boundary to CREATESURFACE. The Terén surface stays as a fallback.",
+                    "Trojúhelníky povrchu (i s úpravami) načte příkazem LANDXMLIMPORT, záložně předá body a spojnice příkazu CREATESURFACE. Povrch Terénu zůstane.",
+                    "Loads the surface's triangles (edits included) with LANDXMLIMPORT; as a fallback passes the points and breaklines to CREATESURFACE. The Terén surface stays.",
                 ))
                 .clicked()
             {

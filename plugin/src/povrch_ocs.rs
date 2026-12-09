@@ -1,5 +1,5 @@
 //! Nativní povrchy Open CAD Studia (třída `AECC_TIN_SURFACE`) – jen čtení
-//! a tvorba příkazem CREATESURFACE. Úpravy nativního povrchu dělá OCS samo.
+//! a tvorba příkazem LANDXMLIMPORT (z povrchu Terénu) nebo CREATESURFACE. Úpravy nativního povrchu dělá OCS samo.
 
 use ocs_plugin_api::host::codec::classes::civil::TinSurface;
 use ocs_plugin_api::host::codec::entities::ExtendedEntityData;
@@ -237,6 +237,64 @@ pub fn vytvor_a_vypis(v: &mut dyn crate::vykres::Vykres, z: &Zadani, chybi: &[St
     v.info(&trf!("Terén: {}", "Terén: {}", t));
     v.vyber(Vec::new());
     Ok(t)
+}
+
+/// Nativní povrch OCS z povrchu Terénu. Nejdřív přes LANDXMLIMPORT (přesně
+/// trojúhelníky Terénu i s úpravami, dírami, hranicemi a max. délkou hrany,
+/// jméno povrchu), když to nejde, příkazem CREATESURFACE z bodů a spojnic.
+/// `navic` = co se nepřenese jen při CREATESURFACE (kromě toho, co zjistí
+/// [`zadani_z_povrchu`]).
+pub fn z_terenu_a_vypis(v: &mut dyn crate::vykres::Vykres, doc: &CadDocument, z: &crate::povrchy::ZaznamPovrchu, navic: &[String]) -> Result<String, String> {
+    use teren::trf;
+    let chyba = match pres_landxml(v, doc, z) {
+        Ok((jmeno, troj)) => {
+            let t = trf!(
+                "nativní povrch OCS „{}“ vytvořen z povrchu Terénu „{}“ ({} trojúhelníků, LandXML)",
+                "native OCS surface \"{}\" created from Terén surface \"{}\" ({} triangles, LandXML)",
+                jmeno,
+                z.jmeno,
+                troj
+            );
+            v.info(&trf!("Terén: {}", "Terén: {}", t));
+            v.vyber(Vec::new());
+            return Ok(t);
+        }
+        Err(e) => e,
+    };
+    v.info(&trf!("Terén: přes LandXML to nejde ({}) – zkouším CREATESURFACE", "Terén: LandXML did not work ({}) – trying CREATESURFACE", chyba));
+    let doc = v.dokument()?;
+    let (zadani, mut chybi) = zadani_z_povrchu(&doc, z);
+    chybi.extend(navic.iter().cloned());
+    vytvor_a_vypis(v, &zadani, &chybi)
+}
+
+/// Zapíše trojúhelníky povrchu Terénu do dočasného LandXML bez bodů (OCS by
+/// z CgPoints udělal body POINT) a načte ho příkazem LANDXMLIMPORT. Vrací
+/// jméno nového nativního povrchu a počet trojúhelníků.
+fn pres_landxml(v: &mut dyn crate::vykres::Vykres, doc: &CadDocument, z: &crate::povrchy::ZaznamPovrchu) -> Result<(String, usize), String> {
+    use crate::lang::tr;
+    use teren::trf;
+    let def = crate::povrchy::definice(doc, z).definice;
+    let p = teren::povrch::Povrch::z_definice(&def, 0.001).map_err(|e| e.to_string())?;
+    if p.trojuhelniky.is_empty() {
+        return Err(tr("povrch nemá žádné trojúhelníky", "the surface has no triangles").into());
+    }
+    let pred: std::collections::HashSet<Handle> = handly(doc).into_iter().collect();
+    let cesta = std::env::temp_dir().join(format!("teren-povrch-{}.xml", std::process::id()));
+    std::fs::write(&cesta, teren::landxml::povrch(&p, &z.jmeno, "", &[], env!("CARGO_PKG_VERSION")))
+        .map_err(|e| trf!("dočasný soubor nejde zapsat ({})", "the temporary file cannot be written ({})", e))?;
+    // OCS čte soubor na pozadí, ale příkaz z pluginu dožene do konce.
+    let r = v.spust_prikaz(CommandRequest::Run { line: format!("LANDXMLIMPORT {}", cesta.display()) });
+    let _ = std::fs::remove_file(&cesta);
+    let k = r?;
+    if k.status != "completed" {
+        let _ = v.spust_prikaz(CommandRequest::Cancel);
+    }
+    let po = v.dokument()?;
+    match povrchy(&po).into_iter().find(|s| !pred.contains(&s.handle)) {
+        Some(s) => Ok((s.jmeno, s.trojuhelniku)),
+        None => Err(k.error.unwrap_or_else(|| tr("LANDXMLIMPORT nevytvořil povrch", "LANDXMLIMPORT created no surface").into())),
+    }
 }
 
 /// Jeden krok příkazu OCS (`run_command`) a výběr – přes hostitele nebo kanál okna.

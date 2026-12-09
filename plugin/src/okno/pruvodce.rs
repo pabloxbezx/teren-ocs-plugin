@@ -122,7 +122,7 @@ impl Okno {
                             0 => {
                                 ui.label(tr("Druh povrchu", "Surface type"));
                                 ui.radio_value(&mut p.nativni, true, tr("Nativní povrch OCS (doporučeno)", "Native OCS surface (recommended)"))
-                                    .on_hover_text(tr("Povrch vytvoří Open CAD Studio příkazem CREATESURFACE z vybraných bodů. Zobrazení a úpravy řídí OCS.", "Open CAD Studio creates the surface with CREATESURFACE from the chosen points. OCS controls its display and edits."));
+                                    .on_hover_text(tr("Povrch vytvoří Open CAD Studio z trojúhelníků Terénu (LANDXMLIMPORT, záložně CREATESURFACE z bodů). Zobrazení a úpravy řídí OCS.", "Open CAD Studio creates the surface from Terén's triangles (LANDXMLIMPORT; fallback CREATESURFACE from the points). OCS controls its display and edits."));
                                 ui.radio_value(&mut p.nativni, false, tr("Povrch Terénu (záloha)", "Terén surface (fallback)"))
                                     .on_hover_text(tr("Vlastní povrch Terénu se styly, úpravami a automatickým přepočtem.", "Terén's own surface with styles, edits and automatic recalculation."));
                                 ui.add_space(8.0);

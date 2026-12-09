@@ -351,8 +351,8 @@ pub enum Akce {
     SkupinaVyberVykresu(String, bool),
     PovrchZeSkupiny(String, Option<String>, bool),
     NovyPovrch(NovyPovrch),
-    /// Nativní povrch OCS příkazem CREATESURFACE: z povrchu Terénu (id),
-    /// nebo (`None`) ze všech nativních bodů OCS.
+    /// Nativní povrch OCS: z povrchu Terénu (id, LANDXMLIMPORT) nebo
+    /// (`None`, CREATESURFACE) ze všech nativních bodů OCS.
     NativniPovrch(Option<String>),
     /// Vybere objekty a spustí příkaz Open CAD Studia (úpravy nativních objektů).
     PrikazOcs(Vec<Handle>, String),
@@ -395,7 +395,7 @@ pub struct NovyPovrch {
     pub styl: String,
     pub interval: (f64, f64),
     pub auto: bool,
-    /// Vytvořit nativní povrch OCS (CREATESURFACE) místo povrchu Terénu.
+    /// Vytvořit nativní povrch OCS (LANDXMLIMPORT / CREATESURFACE) místo povrchu Terénu.
     pub nativni: bool,
 }
 
@@ -1340,7 +1340,7 @@ impl Pracovnik {
 
     fn akce_hlavni(&mut self, mut k: PresKanal, a: Akce) {
         uprav_stav(|s| s.pracuji = true);
-        // příkaz OCS (CREATESURFACE…) si krok Zpět otevírá sám
+        // příkaz OCS (LANDXMLIMPORT, CREATESURFACE…) si krok Zpět otevírá sám
         let prikaz_ocs = matches!(&a, Akce::NativniPovrch(_) | Akce::PrikazOcs(..)) || matches!(&a, Akce::NovyPovrch(n) if n.nativni);
         let drzet = !prikaz_ocs && !matches!(a, Akce::Obnovit | Akce::Nacti3D(_) | Akce::PodkladyPohledu(_) | Akce::Ukazat(..) | Akce::UkazatBody(_) | Akce::VyberZVykresu | Akce::BodyZVykresu(..));
         let (body, povrchy_id) = {
@@ -2102,15 +2102,13 @@ impl Pracovnik {
                 k.info(&trf!("Terén: „{}“ – {} trojúhelníků uloženo do {} ({})", "Terén: \"{}\" – {} triangles saved to {} ({})", z.jmeno, p.trojuhelniky.len(), cesta, co));
                 Ok(Some(trf!("Uloženo {} trojúhelníků do {}", "Saved {} triangles to {}", p.trojuhelniky.len(), cesta)))
             }
-            Akce::NativniPovrch(id) => {
-                let (zadani, chybi) = match id {
-                    Some(id) => {
-                        let (z, doc) = Self::zaznam(k, &id)?;
-                        crate::povrch_ocs::zadani_z_povrchu(&doc, &z)
-                    }
-                    None => (crate::povrch_ocs::zadani_z_bodu_ocs(&k.dokument()?), Vec::new()),
-                };
-                crate::povrch_ocs::vytvor_a_vypis(k, &zadani, &chybi).map(Some)
+            Akce::NativniPovrch(Some(id)) => {
+                let (z, doc) = Self::zaznam(k, &id)?;
+                crate::povrch_ocs::z_terenu_a_vypis(k, &doc, &z, &[]).map(Some)
+            }
+            Akce::NativniPovrch(None) => {
+                let zadani = crate::povrch_ocs::zadani_z_bodu_ocs(&k.dokument()?);
+                crate::povrch_ocs::vytvor_a_vypis(k, &zadani, &[]).map(Some)
             }
             Akce::PrikazOcs(handly, prikaz) => {
                 k.vyber(handly);
@@ -2125,12 +2123,9 @@ impl Pracovnik {
                 let mut z = ZaznamPovrchu::novy("NATIVNI".into(), n.jmeno.clone(), false);
                 z.skupiny = n.skupiny.iter().map(|s| SkupinaVPovrchu { id: s.clone(), zapnuto: true }).collect();
                 z.vyloucene_kody = n.vyloucene_kody;
-                let (zadani, mut chybi) = crate::povrch_ocs::zadani_z_povrchu(&doc, &z);
-                if n.max_hrana.is_some() {
-                    chybi.push(tr("max. délka hrany", "maximum edge length").into());
-                }
-                chybi.push(trf!("jméno „{}“ (OCS dá své)", "name \"{}\" (OCS gives its own)", n.jmeno));
-                crate::povrch_ocs::vytvor_a_vypis(k, &zadani, &chybi).map(Some)
+                z.max_hrana = n.max_hrana;
+                let navic = [trf!("jméno „{}“ (OCS dá své)", "name \"{}\" (OCS gives its own)", n.jmeno)];
+                crate::povrch_ocs::z_terenu_a_vypis(k, &doc, &z, &navic).map(Some)
             }
             Akce::NovyPovrch(n) => {
                 let doc = k.dokument()?;
