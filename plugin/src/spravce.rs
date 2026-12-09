@@ -1085,8 +1085,13 @@ impl Pracovnik {
             if crate::uchopy::zapnuto() {
                 obnov_uchopy_s(&mut k, &doc, &mut self.uchopy_hash);
             }
-            if nastaveni::akt().povrch_nevybirat && self.oznacene.insert(tab) {
+            if nastaveni::akt().povrch_nevybirat && self.oznacene.insert(tab) && !povrchy::povrchy(&doc).is_empty() {
+                // Označení drží OCS jen v paměti karty, po otevření výkresu se
+                // nastavuje znovu. Bez skupiny by každý povrch byl samostatný
+                // krok Zpět (Set Reference-Only); takhle je to jeden krok.
+                k.zacatek_kroku(tr("Terén: povrchy jen pro zobrazení", "Terén: surfaces for display only"));
                 oznac_povrchy(&mut k, &doc, true);
+                k.konec_kroku();
             }
             let panel = crate::panel::otevren();
             if !okno && !panel && !self.ma_auto.get(&tab).copied().unwrap_or(true) {
