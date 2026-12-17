@@ -960,6 +960,21 @@ impl BuiltinPlugin for TerenPlugin {
         // pluginu jméno až po on_load (hlásilo by „plugin "" is not a loaded,
         // alive plugin“) – registruje se při první zprávě nebo prvním příkazu
     }
+    /// API 65: `host` patří výkresu, o kterém upozornění je. Z něj se jen
+    /// připojí kanál karty (bez požadavku na OCS); práce s výkresem běží dál
+    /// ve vláknech správce a úchopů.
+    fn on_notification_with_host(&mut self, host: &mut dyn HostApi, command_id: Option<u64>, n: HostNotification) {
+        if let Some(tab) = n.tab() {
+            if !matches!(n, HostNotification::DocumentTabClosed { .. }) {
+                spravce::pripoj_kanal(tab, || host.plugin_request_sender());
+                tra::uchopy::pripoj_kanal(tab, || host.plugin_request_sender());
+            }
+        }
+        if let HostNotification::TabActivated { tab_id } = n {
+            spravce::karta_aktivovana(tab_id);
+        }
+        self.on_notification(command_id, n);
+    }
     fn on_notification(&mut self, _command_id: Option<u64>, n: HostNotification) {
         tra::on_notification(&n);
         if !QUAD_HOTOVO.load(std::sync::atomic::Ordering::SeqCst) && !QUAD_POKUS.swap(true, std::sync::atomic::Ordering::SeqCst) {

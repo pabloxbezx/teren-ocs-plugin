@@ -574,6 +574,16 @@ pub fn registruj_kanal(tab: u64, s: Box<dyn PluginRequestSender>) {
     kanaly().lock().unwrap_or_else(|e| e.into_inner()).insert(tab, s);
 }
 
+/// Kanál karty z upozornění (API 65) – jen když karta ještě žádný nemá.
+pub fn pripoj_kanal(tab: u64, s: impl FnOnce() -> Option<Box<dyn PluginRequestSender>>) {
+    let mut k = kanaly().lock().unwrap_or_else(|e| e.into_inner());
+    if !k.contains_key(&tab) {
+        if let Some(s) = s() {
+            k.insert(tab, s);
+        }
+    }
+}
+
 static BEZI: AtomicBool = AtomicBool::new(false);
 static ZNOVU: AtomicBool = AtomicBool::new(false);
 

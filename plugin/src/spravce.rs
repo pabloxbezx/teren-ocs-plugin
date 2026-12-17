@@ -414,7 +414,8 @@ enum Udalost {
     Prikaz(u64, bool),
     Vyber(u64, Vec<Handle>),
     Otevreno(u64),
-    /// Aktivní karta nemá kanál (zavřená nebo nově otevřená) – čeká se na příkaz Terénu.
+    /// Aktivní karta nemá kanál (zavřená) – od API 65 se kanál připojí s prvním
+    /// upozorněním o výkresu, jinak s příkazem Terénu.
     Odpojeno,
 }
 
@@ -517,6 +518,38 @@ pub fn registruj_kanal(tab: u64, s: Box<dyn PluginRequestSender>) {
     }
 }
 
+/// Připojí kanál karty z upozornění (API 65: host upozornění patří výkresu,
+/// o kterém upozornění je). Na rozdíl od [`registruj_kanal`] nemění aktivní
+/// kartu – upozornění může být o výkresu v pozadí. Dřív se kanál karty
+/// připojil až s prvním příkazem Terénu v ní.
+pub fn pripoj_kanal(tab: u64, s: impl FnOnce() -> Option<Box<dyn PluginRequestSender>>) {
+    if zamek(&sdilene().kanaly).contains_key(&tab) {
+        return;
+    }
+    let Some(s) = s() else { return };
+    crate::vykres::ladeni(&format!("kanál: připojena karta {tab} z upozornění")); // i18n:ne
+    if karty::pripoj(&mut zamek(&sdilene().kanaly), tab, Arc::from(s)) {
+        spust_vlakno();
+        zmena_vykresu(tab);
+    }
+}
+
+/// Do popředí přišla jiná karta výkresu (`TabActivated`, API 65): Prospektor
+/// a hlídač se přepnou na ni bez čekání na příkaz Terénu.
+pub fn karta_aktivovana(tab: u64) {
+    let zmena = {
+        let mut a = zamek(&sdilene().aktivni_tab);
+        let zmena = *a != Some(tab);
+        karty::aktivovana(&mut a, tab);
+        zmena
+    };
+    if zmena {
+        crate::vykres::ladeni(&format!("kanál: aktivní karta {tab}")); // i18n:ne
+        spust_vlakno();
+        zmena_vykresu(tab);
+    }
+}
+
 /// Kanál karty výkresu. Kanál je vázaný na kartu: požadavek na jinou než
 /// aktivní kartu Open CAD Studio odloží, dokud se karta neaktivuje, a na
 /// zavřenou kartu neodpoví nikdy – proto žádná náhrada kanálem jiné karty.
@@ -548,6 +581,20 @@ mod karty {
         *aktivni = Some(tab);
     }
 
+    /// Kanál z upozornění: jen když karta ještě žádný nemá; aktivní karta
+    /// se nemění. Vrací, jestli je kanál nový.
+    pub fn pripoj<K>(kanaly: &mut HashMap<u64, K>, tab: u64, k: K) -> bool {
+        if kanaly.contains_key(&tab) {
+            return false;
+        }
+        kanaly.insert(tab, k);
+        true
+    }
+
+    pub fn aktivovana(aktivni: &mut Option<u64>, tab: u64) {
+        *aktivni = Some(tab);
+    }
+
     pub fn zavrena<K>(kanaly: &mut HashMap<u64, K>, aktivni: &mut Option<u64>, tab: u64) {
         kanaly.remove(&tab);
         if *aktivni == Some(tab) {
@@ -571,6 +618,18 @@ mod karty {
             assert!(!k.contains_key(&2), "kanál nové karty přijde až s příkazem");
             registruj(&mut k, &mut a, 2, "kanal 2");
             assert_eq!(k.get(&2), Some(&"kanal 2"));
+        }
+
+        #[test]
+        fn kanal_z_upozorneni_nemeni_aktivni_ani_neprepisuje() {
+            let (mut k, mut a) = (HashMap::new(), None);
+            registruj(&mut k, &mut a, 1, "z příkazu");
+            assert!(!pripoj(&mut k, 1, "z upozornění"));
+            assert_eq!(k.get(&1), Some(&"z příkazu"));
+            assert!(pripoj(&mut k, 2, "z upozornění"));
+            assert_eq!(a, Some(1), "upozornění může být o výkresu v pozadí");
+            aktivovana(&mut a, 2);
+            assert_eq!(a, Some(2));
         }
 
         #[test]
