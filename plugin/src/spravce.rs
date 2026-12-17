@@ -1418,10 +1418,21 @@ impl Pracovnik {
             }
             k.zacatek_kroku(nazev_kroku(&a));
         }
+        // dlouhé akce: průběh ve stavovém řádku
+        let prubeh = matches!(
+            a,
+            Akce::Import(_) | Akce::NovyPovrch(_) | Akce::NovyPovrchPas(..) | Akce::PovrchZeSkupiny(..) | Akce::Prepocitat(_) | Akce::NativniPovrch(_)
+        );
+        if prubeh {
+            k.stavovy_radek(Some(&format!("{}…", nazev_kroku(&a))));
+        }
         crate::tra::prospektor::PRACUJE.store(true, Ordering::SeqCst);
         let vysledek = Self::proved(&mut k, a);
         if drzet {
             k.konec_kroku();
+        }
+        if prubeh {
+            k.stavovy_radek(None);
         }
         crate::tra::prospektor::PRACUJE.store(false, Ordering::SeqCst);
         if let Err(e) = &vysledek {

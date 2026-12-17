@@ -56,7 +56,9 @@ static MANIFEST: PluginManifest = PluginManifest {
     description: "Survey points, TIN surfaces, breaklines, boundaries, contours, 3D viewer, LandXML export (Czech / English)",
     // API 65 (Open CAD Studio 2026.51). Používáme: výběr jako souhrn
     // (SelectionChangedDigest, od 22), Ctrl+Z uvnitř příkazu (on_undo_step,
-    // od 24). Hlídač bere DrawingChanged/DocumentChangedV4, takže mu nevadí,
+    // od 24), průběh ve stavovém řádku (set_status_text, od 42), upozornění
+    // s přístupem k výkresu (on_notification_with_host) a přepnutí karty
+    // (TabActivated, obojí od 65). Hlídač bere DrawingChanged/DocumentChangedV4, takže mu nevadí,
     // že od 27 chodí místo DocumentChangedRegions delta. Dvojklik a místní
     // nabídku (od 53) ani kontextové karty (od 31) zatím nemáme – výchozí
     // odpověď „neobslouženo“ nechá OCS jeho chování.

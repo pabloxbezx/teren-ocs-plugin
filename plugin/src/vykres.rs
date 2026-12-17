@@ -350,6 +350,11 @@ pub static BEZ_SKUPIN: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 pub struct PresKanal(pub Box<dyn PluginRequestSender>);
 
 impl PresKanal {
+    /// Text ve stavovém řádku Open CAD Studia (API 42); `None` ho smaže.
+    pub fn stavovy_radek(&mut self, text: Option<&str>) {
+        let _ = self.pozadavek(PluginRequest::SetStatusText { slot: "cz.fluvio.teren".into(), text: text.map(Into::into) });
+    }
+
     /// Ohlásí vlastní úchopy pluginu (nahradí předchozí).
     pub fn uchopy(&mut self, g: Vec<ocs_plugin_api::host::PluginGrip>) {
         let _ = self.pozadavek(PluginRequest::SetPluginGrips { grips: g });
