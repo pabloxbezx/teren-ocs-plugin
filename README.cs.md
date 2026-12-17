@@ -7,7 +7,22 @@ ve výkrese, upravitelné a vždy jedním krokem Zpět.
 *English: [README.md](README.md)*
 
 > [!TIP]
-> ### 🆕 Novinky ve verzi 1.5.2 · 9. 12. 2026
+> ### 🆕 Novinky ve verzi 1.6.0 · 17. 12. 2026
+>
+> - **Pro Open CAD Studio 2026.51.** Terén 1.5.x se v něm nenačte; Terén
+>   1.6.0 zase nepoběží v Open CAD Studiu 2026.49 (tam zůstaňte u 1.5.2).
+> - **Po otevření výkresu už není potřeba příkaz Terénu:** Terén se k výkresu
+>   připojí hned, jak se otevře, změní nebo přepne do popředí. Prospektor
+>   a kontroly bodů a povrchů sledují výkres v popředí bez spuštění příkazu.
+> - **Stavový řádek:** import bodů a tvorba a přepočet povrchu ukazují ve
+>   stavovém řádku, na čem Terén pracuje.
+> - **Ruční instalace nebo aktualizace** (`nainstalovat.bat`): při dalším
+>   spuštění otevře Open CAD Studio Správce pluginů s hláškou „Neshoda
+>   otisku“. Klikněte u Terénu na **Znovu schválit** a Open CAD Studio
+>   restartujte.
+
+> [!NOTE]
+> ### Novinky ve verzi 1.5.2 · 9. 12. 2026
 >
 > - **Nativní povrch OCS z povrchu Terénu** teď odpovídá povrchu Terénu
 >   přesně: Terén předá Open CAD Studiu své trojúhelníky (LANDXMLIMPORT),
@@ -141,6 +156,7 @@ kontroluje, že obě strany používají stejný formát dat výkresu):
 
 | Open CAD Studio | Terén |
 |---|---|
+| 2026.51 | 1.6.0 |
 | 2026.49 | 1.5.1 – 1.5.2 |
 | 2026.48 | 1.5.0 |
 | 2026.47 | 1.4.0 – 1.4.2 |
