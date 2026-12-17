@@ -54,10 +54,13 @@ static MANIFEST: PluginManifest = PluginManifest {
     name: "Terén",
     version: env!("CARGO_PKG_VERSION"),
     description: "Survey points, TIN surfaces, breaklines, boundaries, contours, 3D viewer, LandXML export (Czech / English)",
-    // API 26: výběr chodí jako souhrn (SelectionChangedDigest, od 22), Ctrl+Z
-    // uvnitř příkazu (on_undo_step, od 24). Od 27 by místo DocumentChangedRegions
-    // chodila delta – zatím ne.
-    api_version: ApiVersion { major: 26 },
+    // API 65 (Open CAD Studio 2026.51). Používáme: výběr jako souhrn
+    // (SelectionChangedDigest, od 22), Ctrl+Z uvnitř příkazu (on_undo_step,
+    // od 24). Hlídač bere DrawingChanged/DocumentChangedV4, takže mu nevadí,
+    // že od 27 chodí místo DocumentChangedRegions delta. Dvojklik a místní
+    // nabídku (od 53) ani kontextové karty (od 31) zatím nemáme – výchozí
+    // odpověď „neobslouženo“ nechá OCS jeho chování.
+    api_version: ApiVersion { major: 65 },
     ribbon_order: 60,
     xdata_apps: &[povrchy::APP_BOD, povrchy::APP_POVRCH, tra::objekt::APP, tra::pohled::APP, tra::objekt::APP_TRIDA],
     command_prefixes: &["TER_", "TRA_"],
