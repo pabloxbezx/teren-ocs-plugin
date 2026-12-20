@@ -474,7 +474,7 @@ const POPISY_NASTROJU: &[(&str, &str, &str)] = &[
     ("TER_SMAZAT_TROJ", "Smazat trojúhelník – vynechá trojúhelník z aktivního povrchu.", "klikejte do trojúhelníků · Enter = konec"),
     ("TER_PRIDAT_BOD", "Přidat bod – přidá do aktivního povrchu bod (výšku zadáte v okně, návrh z povrchu).", "klikejte nebo zadejte x,y,z · Enter = konec"),
     ("TER_ODEBRAT_BOD", "Odebrat bod – vynechá bod z aktivního povrchu (bod ve výkrese zůstane).", "klikejte na vrcholy · Enter = konec"),
-    ("TER_POVRCH_NATIVNI", "Nativní povrch OCS z povrchu Terénu – trojúhelníky aktivního povrchu Terénu (i s úpravami) načte příkazem LANDXMLIMPORT; když to nejde, předá body, spojnice a první hranici příkazu CREATESURFACE. Povrch Terénu zůstane.", "bez dalšího zadání"),
+    ("TER_POVRCH_NATIVNI", "Nativní povrch OCS z povrchu Terénu – předá Open CAD Studiu trojúhelníky aktivního povrchu Terénu (i s úpravami) na hladinu C-TOPO; když to nejde, předá body, spojnice a první hranici příkazu CREATESURFACE. Povrch Terénu zůstane.", "bez dalšího zadání"),
     ("TER_POVRCH_OCS", "Nativní povrch OCS z bodů OCS – vybere všechny nativní body Open CAD Studia (karta Civil) a vytvoří z nich nativní povrch příkazem CREATESURFACE.", "bez dalšího zadání"),
     ("TER_VYSKA", "Výška v bodě – ukáže a popíše výšku v místě kliknutí: vybraného nativního povrchu OCS, jinak aktivního povrchu Terénu.", "klikejte · Enter = konec"),
     ("TER_BOD", "Ruční bod – vytvoří bod zaměření s dalším volným číslem.", "klikněte nebo zadejte x,y, výšku pak zadáte v okně · Enter = konec"),

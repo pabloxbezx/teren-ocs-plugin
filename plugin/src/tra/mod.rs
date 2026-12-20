@@ -7,6 +7,7 @@
 
 pub mod editor;
 pub mod editor_nivelety;
+pub mod nativni;
 pub mod objekt;
 pub mod pohled;
 #[cfg(test)]
@@ -84,6 +85,7 @@ pub fn skupiny() -> Vec<RibbonGroup> {
                 },
                 RibbonItem::LabeledTool(tool("TRA_VLASTNOSTI", tr("Vlastnosti trasy", "Alignment properties"), ikona!("tra_vlastnosti"))),
                 RibbonItem::LabeledTool(tool("TRA_UCHOPY", tr("Úchopy tras zap/vyp", "Alignment grips on/off"), ikona!("tra_uchopy"))),
+                RibbonItem::LabeledTool(tool("TRA_NATIVNI", tr("Nativní trasa OCS z trasy", "Native OCS alignment from alignment"), ikona!("tra_vlastnosti"))),
             ],
         },
         RibbonGroup {
@@ -181,6 +183,20 @@ fn vybrana_trasa(host: &mut dyn HostApi, arg: &str, prikaz: &'static str) -> Opt
 }
 
 // ── Příkazy ─────────────────────────────────────────────────────────────────
+
+/// Nativní trasa OCS (s niveletami jako návrhovými profily) z vybrané trasy
+/// Terénu (API 73, 74).
+fn nativni_cmd(host: &mut dyn HostApi, arg: &str) {
+    let Some((t, doc)) = vybrana_trasa(host, arg, "TRA_NATIVNI") else { return };
+    let mut v = PresHost(host);
+    match nativni::vytvor(&mut v, &doc, &t) {
+        Ok((z, h)) => {
+            v.info(&trf!("Trasy: {}", "Alignments: {}", z));
+            v.vyber(vec![h]);
+        }
+        Err(e) => v.chyba(&trf!("Trasy: {}", "Alignments: {}", e)),
+    }
+}
 
 fn z_polylinie_cmd(host: &mut dyn HostApi, arg: &str) {
     let mut v = PresHost(host);
@@ -2037,6 +2053,10 @@ pub fn dispatch(host: &mut dyn HostApi, cmd: &str) -> bool {
             }
             "TRA_EDITOR" => {
                 otevri_editor(host);
+                true
+            }
+            "TRA_NATIVNI" => {
+                nativni_cmd(host, zbytek);
                 true
             }
             "TRA_PRODLOUZIT" => {
