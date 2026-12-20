@@ -1,5 +1,6 @@
 //! Nativní povrchy Open CAD Studia (třída `AECC_TIN_SURFACE`) – jen čtení
-//! a tvorba příkazem LANDXMLIMPORT (z povrchu Terénu) nebo CREATESURFACE. Úpravy nativního povrchu dělá OCS samo.
+//! a tvorba z trojúhelníků Terénu (`CivilTinSurfaceCreate`, API 72) nebo
+//! příkazem CREATESURFACE. Úpravy nativního povrchu dělá OCS samo.
 
 use ocs_plugin_api::host::codec::classes::civil::TinSurface;
 use ocs_plugin_api::host::codec::entities::ExtendedEntityData;
@@ -239,21 +240,22 @@ pub fn vytvor_a_vypis(v: &mut dyn crate::vykres::Vykres, z: &Zadani, chybi: &[St
     Ok(t)
 }
 
-/// Nativní povrch OCS z povrchu Terénu. Nejdřív přes LANDXMLIMPORT (přesně
-/// trojúhelníky Terénu i s úpravami, dírami, hranicemi a max. délkou hrany,
-/// jméno povrchu), když to nejde, příkazem CREATESURFACE z bodů a spojnic.
+/// Nativní povrch OCS z povrchu Terénu. Nejdřív přímo z trojúhelníků Terénu
+/// (API 72, i s úpravami, dírami, hranicemi a max. délkou hrany, jméno
+/// povrchu), když to nejde, příkazem CREATESURFACE z bodů a spojnic.
 /// `navic` = co se nepřenese jen při CREATESURFACE (kromě toho, co zjistí
 /// [`zadani_z_povrchu`]).
 pub fn z_terenu_a_vypis(v: &mut dyn crate::vykres::Vykres, doc: &CadDocument, z: &crate::povrchy::ZaznamPovrchu, navic: &[String]) -> Result<String, String> {
     use teren::trf;
-    let chyba = match pres_landxml(v, doc, z) {
+    let chyba = match pres_tin(v, doc, z) {
         Ok((jmeno, troj)) => {
             let t = trf!(
-                "nativní povrch OCS „{}“ vytvořen z povrchu Terénu „{}“ ({} trojúhelníků, LandXML)",
-                "native OCS surface \"{}\" created from Terén surface \"{}\" ({} triangles, LandXML)",
+                "nativní povrch OCS „{}“ vytvořen z povrchu Terénu „{}“ ({} trojúhelníků, hladina {})",
+                "native OCS surface \"{}\" created from Terén surface \"{}\" ({} triangles, layer {})",
                 jmeno,
                 z.jmeno,
-                troj
+                troj,
+                HLADINA
             );
             v.info(&trf!("Terén: {}", "Terén: {}", t));
             v.vyber(Vec::new());
@@ -261,40 +263,66 @@ pub fn z_terenu_a_vypis(v: &mut dyn crate::vykres::Vykres, doc: &CadDocument, z:
         }
         Err(e) => e,
     };
-    v.info(&trf!("Terén: přes LandXML to nejde ({}) – zkouším CREATESURFACE", "Terén: LandXML did not work ({}) – trying CREATESURFACE", chyba));
+    v.info(&trf!("Terén: z trojúhelníků to nejde ({}) – zkouším CREATESURFACE", "Terén: creating from triangles did not work ({}) – trying CREATESURFACE", chyba));
     let doc = v.dokument()?;
     let (zadani, mut chybi) = zadani_z_povrchu(&doc, z);
     chybi.extend(navic.iter().cloned());
     vytvor_a_vypis(v, &zadani, &chybi)
 }
 
-/// Zapíše trojúhelníky povrchu Terénu do dočasného LandXML bez bodů (OCS by
-/// z CgPoints udělal body POINT) a načte ho příkazem LANDXMLIMPORT. Vrací
-/// jméno nového nativního povrchu a počet trojúhelníků.
-fn pres_landxml(v: &mut dyn crate::vykres::Vykres, doc: &CadDocument, z: &crate::povrchy::ZaznamPovrchu) -> Result<(String, usize), String> {
+/// Hladina nativních povrchů vytvořených z povrchů Terénu (OCS ji
+/// vyžaduje existující).
+pub const HLADINA: &str = "C-TOPO";
+
+/// Vrcholy a trojúhelníky pro `CivilTinSurfaceCreate`: jen vrcholy použité
+/// v trojúhelnících (přečíslované), souřadnice výkresu, trojúhelníky proti
+/// směru hodin jako v Terénu.
+pub fn sit_pro_ocs(p: &teren::povrch::Povrch) -> (Vec<[f64; 3]>, Vec<[u32; 3]>) {
+    let pouzite = p.pouzite_vrcholy();
+    let mut nove = vec![u32::MAX; p.vrcholy.len()];
+    let mut vrcholy = Vec::new();
+    for (i, &u) in pouzite.iter().enumerate() {
+        if u {
+            nove[i] = vrcholy.len() as u32;
+            let (x, y, z) = p.globalni(i);
+            vrcholy.push([x, y, z]);
+        }
+    }
+    let troj = p.trojuhelniky.iter().map(|t| [nove[t[0]], nove[t[1]], nove[t[2]]]).collect();
+    (vrcholy, troj)
+}
+
+/// Jméno, které ještě žádný nativní povrch nemá (`jmeno`, `jmeno (2)`…).
+pub fn volne_jmeno(jmeno: &str, obsazena: &[String]) -> String {
+    let jmeno = if jmeno.trim().is_empty() { "Surface" } else { jmeno.trim() };
+    let volne = |j: &str| !obsazena.iter().any(|o| o.eq_ignore_ascii_case(j));
+    if volne(jmeno) {
+        return jmeno.to_string();
+    }
+    (2..).map(|n| format!("{jmeno} ({n})")).find(|j| volne(j)).unwrap_or_default()
+}
+
+/// Nativní povrch přímo z trojúhelníků povrchu Terénu (API 72,
+/// `CivilTinSurfaceCreate`): přesně síť Terénu i s úpravami, dírami,
+/// hranicemi a max. délkou hrany, jeden krok Zpět. Vrací jméno nového
+/// nativního povrchu a počet trojúhelníků. Příznak „skrytý“ jde u každého
+/// trojúhelníku (kodek prázdný seznam nebere).
+fn pres_tin(v: &mut dyn crate::vykres::Vykres, doc: &CadDocument, z: &crate::povrchy::ZaznamPovrchu) -> Result<(String, usize), String> {
     use crate::lang::tr;
-    use teren::trf;
     let def = crate::povrchy::definice(doc, z).definice;
     let p = teren::povrch::Povrch::z_definice(&def, 0.001).map_err(|e| e.to_string())?;
     if p.trojuhelniky.is_empty() {
         return Err(tr("povrch nemá žádné trojúhelníky", "the surface has no triangles").into());
     }
-    let pred: std::collections::HashSet<Handle> = handly(doc).into_iter().collect();
-    let cesta = std::env::temp_dir().join(format!("teren-povrch-{}.xml", std::process::id()));
-    std::fs::write(&cesta, teren::landxml::povrch(&p, &z.jmeno, "", &[], env!("CARGO_PKG_VERSION")))
-        .map_err(|e| trf!("dočasný soubor nejde zapsat ({})", "the temporary file cannot be written ({})", e))?;
-    // OCS čte soubor na pozadí, ale příkaz z pluginu dožene do konce.
-    let r = v.spust_prikaz(CommandRequest::Run { line: format!("LANDXMLIMPORT {}", cesta.display()) });
-    let _ = std::fs::remove_file(&cesta);
-    let k = r?;
-    if k.status != "completed" {
-        let _ = v.spust_prikaz(CommandRequest::Cancel);
+    let (vertices, triangles) = sit_pro_ocs(&p);
+    let n = triangles.len();
+    let obsazena: Vec<String> = povrchy(doc).into_iter().map(|s| s.jmeno).collect();
+    let name = volne_jmeno(&z.jmeno, &obsazena);
+    if !doc.layers.iter().any(|l| l.name.eq_ignore_ascii_case(HLADINA)) {
+        v.hladina(ocs_plugin_api::host::LayerConfig { name: HLADINA.into(), ..Default::default() });
     }
-    let po = v.dokument()?;
-    match povrchy(&po).into_iter().find(|s| !pred.contains(&s.handle)) {
-        Some(s) => Ok((s.jmeno, s.trojuhelniku)),
-        None => Err(k.error.unwrap_or_else(|| tr("LANDXMLIMPORT nevytvořil povrch", "LANDXMLIMPORT created no surface").into())),
-    }
+    v.tabulka(ocs_plugin_api::host::TableOperation::CivilTinSurfaceCreate { name: name.clone(), layer: HLADINA.into(), vertices, triangles, hidden: vec![false; n] })?;
+    Ok((name, n))
 }
 
 /// Jeden krok příkazu OCS (`run_command`) a výběr – přes hostitele nebo kanál okna.
@@ -354,12 +382,44 @@ pub(crate) mod testy {
     pub(crate) fn vykres_s_povrchem() -> (CadDocument, Handle) {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1032;
-        let body: Vec<Vector3> = [(0.0, 0.0), (100.0, 0.0), (100.0, 80.0), (0.0, 80.0), (40.0, 30.0), (70.0, 50.0)]
+        // síť z Terénu stejnou cestou jako CivilTinSurfaceCreate (API 72) –
+        // kodek OCS ji odmítne, kdyby převod nesedil
+        let body: Vec<teren::body::Bod> = [(0.0, 0.0), (100.0, 0.0), (100.0, 80.0), (0.0, 80.0), (40.0, 30.0), (70.0, 50.0)]
             .iter()
-            .map(|&(x, y)| Vector3::new(x, y, 100.0 + x / 10.0 + y / 20.0))
+            .enumerate()
+            .map(|(i, &(x, y))| teren::body::Bod { cislo: (i + 1).to_string(), x, y, z: 100.0 + x / 10.0 + y / 20.0, popis: String::new() })
             .collect();
-        let h = civil::add_tin_surface(&mut doc, "Stávající terén", &body, None).expect("povrch");
+        let p = teren::povrch::Povrch::z_bodu(&body, &(0..body.len()).collect::<Vec<_>>(), &Default::default()).expect("síť");
+        let (v, t) = sit_pro_ocs(&p);
+        let v: Vec<Vector3> = v.iter().map(|q| Vector3::new(q[0], q[1], q[2])).collect();
+        let t: Vec<[usize; 3]> = t.iter().map(|q| q.map(|i| i as usize)).collect();
+        let h = civil::add_tin_surface_from_triangles(&mut doc, "Stávající terén", &v, &t, &vec![false; t.len()], None).expect("povrch");
         (doc, h)
+    }
+
+    #[test]
+    fn sit_pro_ocs_globalni_souradnice_a_ccw() {
+        use teren::body::Bod;
+        let bod = |c: &str, x: f64, y: f64, z: f64| Bod { cislo: c.into(), x, y, z, popis: String::new() };
+        let (x0, y0) = (-823000.0, -1070000.0);
+        let b = vec![bod("1", x0, y0, 1.), bod("2", x0 + 10., y0, 2.), bod("3", x0 + 10., y0 + 10., 3.), bod("4", x0, y0 + 10., 4.)];
+        let p = teren::povrch::Povrch::z_bodu(&b, &[0, 1, 2, 3], &Default::default()).unwrap();
+        let (v, t) = sit_pro_ocs(&p);
+        assert_eq!((v.len(), t.len()), (4, 2));
+        assert!(v.iter().any(|q| (q[0] - x0).abs() < 1e-6 && (q[1] - y0).abs() < 1e-6 && (q[2] - 1.0).abs() < 1e-9));
+        for tr in &t {
+            let [a, b, c] = tr.map(|i| v[i as usize]);
+            let plocha = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+            assert!(plocha > 0.0, "trojúhelník proti směru hodin");
+        }
+    }
+
+    #[test]
+    fn volne_jmeno_cisluje() {
+        let obs = vec!["Area 2".to_string(), "area 2 (2)".to_string()];
+        assert_eq!(volne_jmeno("Area 1", &obs), "Area 1");
+        assert_eq!(volne_jmeno("Area 2", &obs), "Area 2 (3)");
+        assert_eq!(volne_jmeno("  ", &[]), "Surface");
     }
 
     #[test]
