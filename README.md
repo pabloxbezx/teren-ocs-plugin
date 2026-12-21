@@ -3,13 +3,32 @@
 **Survey points, terrain surfaces and contours for [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio) – free and open source.**
 
 [![Latest release](https://img.shields.io/github/v/release/pabloxbezx/teren-ocs-plugin?label=release)](https://github.com/pabloxbezx/teren-ocs-plugin/releases/latest)
-[![Open CAD Studio 2026.51](https://img.shields.io/badge/Open%20CAD%20Studio-2026.51-2b6cb0)](https://github.com/HakanSeven12/OpenCADStudio/releases)
+[![Open CAD Studio 2026.52](https://img.shields.io/badge/Open%20CAD%20Studio-2026.52-2b6cb0)](https://github.com/HakanSeven12/OpenCADStudio/releases)
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](https://www.gnu.org/licenses/gpl-3.0.html)
 
 *Česky: [README.cs.md](README.cs.md)*
 
 > [!TIP]
-> ### 🆕 What's new in 1.6.0 · 17 December 2026
+> ### 🆕 What's new in 1.7.0 · 21 December 2026
+>
+> - **Open CAD Studio 2026.52.** Built for the current release; 1.6.0 does
+>   not load in it, and 1.7.0 does not run in 2026.51 (stay on 1.6.0 there).
+> - **Native OCS surface straight from the Terén triangles:** *Native OCS
+>   surface from Terén surface* now hands the triangles of the Terén surface
+>   (with all its edits) to Open CAD Studio directly, without a temporary
+>   LandXML file, on the C-TOPO layer and as one undo step. Open CAD Studio's
+>   own surface edit commands do not change such a surface: edit the Terén
+>   surface and create the native one again.
+> - **Native OCS alignment:** the new *Native OCS alignment from alignment*
+>   tool creates an Open CAD Studio alignment from a Terén alignment
+>   (start station, arcs and spirals, layer C-ALIGN) and adds each valid
+>   design profile to it as a layout profile (parabolic, asymmetric and
+>   circular vertical curves, layer C-ALIGN-PROF) – one undo step. A curve
+>   with a spiral on one side only is not supported by Open CAD Studio; the
+>   tool says which vertex it is.
+
+> [!NOTE]
+> ### What's new in 1.6.0 · 17 December 2026
 >
 > - **Open CAD Studio 2026.51.** Built for the current release; 1.5.x does
 >   not load in it, and 1.6.0 does not run in 2026.49 (stay on 1.5.2 there).
@@ -301,7 +320,7 @@ of surfaces to LandXML 1.2 or DXF and of points to text files.
 
 ## Try it in 2 minutes
 
-1. In Open CAD Studio 2026.51 open the **Plugin Manager**, find *Terén* and
+1. In Open CAD Studio 2026.52 open the **Plugin Manager**, find *Terén* and
    click Install. After a restart the **Terén** tab appears.
 2. Open the sample drawing
    [teren-sample.dwg](https://github.com/pabloxbezx/teren-ocs-plugin/raw/main/ukazka/teren-sample.dwg)
@@ -331,6 +350,7 @@ Manager offers the right one.
 
 | Open CAD Studio | Terén |
 |---|---|
+| 2026.52 | 1.7.0 |
 | 2026.51 | 1.6.0 |
 | 2026.49 | 1.5.1 – 1.5.2 |
 | 2026.48 | 1.5.0 |

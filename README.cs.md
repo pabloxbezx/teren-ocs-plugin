@@ -7,7 +7,26 @@ ve výkrese, upravitelné a vždy jedním krokem Zpět.
 *English: [README.md](README.md)*
 
 > [!TIP]
-> ### 🆕 Novinky ve verzi 1.6.0 · 17. 12. 2026
+> ### 🆕 Novinky ve verzi 1.7.0 · 21. 12. 2026
+>
+> - **Pro Open CAD Studio 2026.52.** Terén 1.6.0 se v něm nenačte; Terén
+>   1.7.0 zase nepoběží v Open CAD Studiu 2026.51 (tam zůstaňte u 1.6.0).
+> - **Nativní povrch OCS přímo z trojúhelníků Terénu:** *Nativní povrch OCS
+>   z povrchu Terénu* předá Open CAD Studiu trojúhelníky povrchu Terénu
+>   (i se všemi úpravami) napřímo, bez dočasného souboru LandXML, na hladinu
+>   C-TOPO a jako jeden krok Zpět. Vlastní příkazy Open CAD Studia pro úpravy
+>   povrchu takový povrch nezmění: upravte povrch Terénu a nativní povrch
+>   vytvořte znovu.
+> - **Nativní trasa OCS:** nový nástroj *Nativní trasa OCS z trasy* vytvoří
+>   z trasy Terénu trasu Open CAD Studia (počáteční staničení, oblouky
+>   i přechodnice, hladina C-ALIGN) a přidá k ní každou platnou niveletu jako
+>   návrhový profil (parabolické, nesouměrné i kruhové zakružovací oblouky,
+>   hladina C-ALIGN-PROF) – vše jako jeden krok Zpět. Oblouk s přechodnicí
+>   jen na jedné straně Open CAD Studio nepodporuje; nástroj řekne, u kterého
+>   vrcholu je.
+
+> [!NOTE]
+> ### Novinky ve verzi 1.6.0 · 17. 12. 2026
 >
 > - **Pro Open CAD Studio 2026.51.** Terén 1.5.x se v něm nenačte; Terén
 >   1.6.0 zase nepoběží v Open CAD Studiu 2026.49 (tam zůstaňte u 1.5.2).
@@ -156,6 +175,7 @@ kontroluje, že obě strany používají stejný formát dat výkresu):
 
 | Open CAD Studio | Terén |
 |---|---|
+| 2026.52 | 1.7.0 |
 | 2026.51 | 1.6.0 |
 | 2026.49 | 1.5.1 – 1.5.2 |
 | 2026.48 | 1.5.0 |
