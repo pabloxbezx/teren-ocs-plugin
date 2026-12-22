@@ -1,10 +1,11 @@
 //! Zápis povrchu do LandXML 1.2 (výměnný formát povrchů).
 //!
 //! Zapisují se přesně trojúhelníky povrchu (cílový program je nepřepočítává),
-//! vnější obrys jako hranice a body zaměření použité v povrchu (CgPoints).
+//! vnější obrysy a díry jako hranice a body zaměření použité v povrchu (CgPoints).
 //! LandXML uvádí souřadnice v pořadí sever (Y), východ (X), výška.
 
 use crate::body::Bod;
+use crate::lang::tr;
 use crate::povrch::Povrch;
 use std::fmt::Write as _;
 
@@ -33,6 +34,19 @@ fn datum_cas() -> (String, String) {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
     (format!("{y:04}-{m:02}-{d:02}"), format!("{:02}:{:02}:{:02}", sek / 3600, sek / 60 % 60, sek % 60))
+}
+
+/// Díra v povrchu: smyčka obrysu jde po směru hodinových ručiček (vnější
+/// obrys jde proti směru, viz [`Povrch::obrys`]).
+fn je_dira(smycka: &[(f64, f64, f64)]) -> bool {
+    let Some(&(x0, y0, _)) = smycka.first() else { return false };
+    let dvojnasobek: f64 = (0..smycka.len())
+        .map(|i| {
+            let (a, b) = (smycka[i], smycka[(i + 1) % smycka.len()]);
+            (a.0 - x0) * (b.1 - y0) - (b.0 - x0) * (a.1 - y0)
+        })
+        .sum();
+    dvojnasobek < 0.0
 }
 
 /// LandXML s jedním povrchem. `body` jsou body definice (indexy `Vrchol::bod`).
@@ -82,15 +96,22 @@ pub fn povrch(p: &Povrch, jmeno: &str, popis: &str, body: &[Bod], verze: &str) -
     if !obrys.is_empty() {
         let _ = writeln!(s, "      <SourceData>");
         let _ = writeln!(s, "        <Boundaries>");
-        for (k, o) in obrys.iter().enumerate() {
+        let (mut obrysu, mut der) = (0, 0);
+        for o in &obrys {
+            let (nazev, druh) = if je_dira(o) {
+                der += 1;
+                (format!("{} {der}", tr("Díra", "Hole")), "void")
+            } else {
+                obrysu += 1;
+                (format!("{} {obrysu}", tr("Obrys", "Outline")), "outer")
+            };
             let mut body: Vec<String> = o.iter().map(|&(x, y, z)| format!("{} {} {}", c(y), c(x), c(z))).collect();
             if let Some(prvni) = body.first().cloned() {
                 body.push(prvni);
             }
             let _ = writeln!(
                 s,
-                r#"          <Boundary name="Obrys {}" bndType="outer" edgeTrim="true"><PntList3D>{}</PntList3D></Boundary>"#,
-                k + 1,
+                r#"          <Boundary name="{nazev}" bndType="{druh}" edgeTrim="true"><PntList3D>{}</PntList3D></Boundary>"#,
                 body.join(" ")
             );
         }
@@ -141,5 +162,38 @@ mod testy {
         assert!(x.contains(r#"<CgPoint name="2" code="T">0 10 2</CgPoint>"#), "{x}");
         let (d, _) = datum_cas();
         assert_eq!(d.len(), 10);
+    }
+
+    /// Mřížka bodů 11 × 11 po 1 m.
+    fn mrizka(x0: f64, y0: f64) -> Vec<Bod> {
+        (0..121)
+            .map(|i| Bod { cislo: (i + 1).to_string(), x: x0 + (i % 11) as f64, y: y0 + (i / 11) as f64, z: 300.0, popis: String::new() })
+            .collect()
+    }
+
+    fn pocty(def: Definice) -> (usize, usize) {
+        let p = Povrch::z_definice(&def, 0.001).unwrap();
+        let x = povrch(&p, "T", "", &def.body, "1");
+        (x.matches(r#"bndType="outer""#).count(), x.matches(r#"bndType="void""#).count())
+    }
+
+    #[test]
+    fn dira_je_void() {
+        let (x0, y0) = (-823000.0, -1070000.0);
+        let dira = vec![[x0 + 3.2, y0 + 3.2], [x0 + 6.8, y0 + 3.2], [x0 + 6.8, y0 + 6.8], [x0 + 3.2, y0 + 6.8]];
+        let mut obracene = dira.clone();
+        obracene.reverse();
+        // směr zadané čáry nerozhoduje
+        for d in [dira, obracene] {
+            assert_eq!(pocty(Definice { body: mrizka(x0, y0), diry: vec![d], ..Default::default() }), (1, 1));
+        }
+    }
+
+    #[test]
+    fn dva_kusy_jsou_dve_vnejsi_hranice() {
+        let (x0, y0) = (-823000.0, -1070000.0);
+        let mut body = mrizka(x0, y0);
+        body.extend(mrizka(x0 + 100.0, y0));
+        assert_eq!(pocty(Definice { body, max_hrana: Some(2.0), ..Default::default() }), (2, 0));
     }
 }
