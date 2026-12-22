@@ -355,9 +355,13 @@ impl PresKanal {
         let _ = self.pozadavek(PluginRequest::SetStatusText { slot: "cz.fluvio.teren".into(), text: text.map(Into::into) });
     }
 
-    /// Ohlásí vlastní úchopy pluginu (nahradí předchozí).
-    pub fn uchopy(&mut self, g: Vec<ocs_plugin_api::host::PluginGrip>) {
-        let _ = self.pozadavek(PluginRequest::SetPluginGrips { grips: g });
+    /// Pošle úchopy pluginu (nahradí předchozí). Volat přes
+    /// [`crate::uchopy::ohlas`] – ta hlídá limit a hlásí odmítnutí.
+    pub fn uchopy(&mut self, g: Vec<ocs_plugin_api::host::PluginGrip>) -> Result<(), String> {
+        match self.pozadavek(PluginRequest::SetPluginGrips { grips: g })? {
+            PluginResponse::SetPluginGripsResult(r) => r,
+            _ => Ok(()),
+        }
     }
     /// Ohlásí kurzorové menu pluginu; true = přijato.
     pub fn quad(&mut self, panel: ocs_plugin_api::dialog::QuadPanelDef) -> bool {

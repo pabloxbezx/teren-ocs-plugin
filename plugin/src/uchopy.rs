@@ -17,7 +17,7 @@ use crate::lang::tr;
 use teren::trf;
 
 use crate::cogo;
-use crate::vykres::{PresHostPrimo, Vykres};
+use crate::vykres::{PresHostPrimo, PresKanal, Vykres};
 
 /// Režim zapnutý.
 pub static ZAPNUTO: AtomicBool = AtomicBool::new(false);
@@ -26,28 +26,94 @@ pub static TAHNE: AtomicBool = AtomicBool::new(false);
 
 /// Sady úchopů Terénu (posun bodů) a tras/profilů. Open CAD Studio drží jednu
 /// sadu na plugin a každé ohlášení ji nahradí – proto se ohlašují vždy obě.
-static SADA_TEREN: Mutex<Vec<PluginGrip>> = Mutex::new(Vec::new());
-static SADA_TRASY: Mutex<Vec<PluginGrip>> = Mutex::new(Vec::new());
-
-fn spoj(g: Vec<PluginGrip>, moje: &Mutex<Vec<PluginGrip>>, druha: &Mutex<Vec<PluginGrip>>) -> Vec<PluginGrip> {
-    *moje.lock().unwrap_or_else(|e| e.into_inner()) = g.clone();
-    let mut out = g;
-    out.extend(druha.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned());
-    out
+struct Sady {
+    body: Vec<PluginGrip>,
+    trasy: Vec<PluginGrip>,
 }
 
-/// Úchopy Terénu spojené s úchopy tras (k ohlášení Open CAD Studiu).
-pub fn spoj_teren(g: Vec<PluginGrip>) -> Vec<PluginGrip> {
-    spoj(g, &SADA_TEREN, &SADA_TRASY)
+static SADY: Mutex<Sady> = Mutex::new(Sady { body: Vec::new(), trasy: Vec::new() });
+
+/// Čí úchopy se ohlašují (druhá sada zůstane, jaká byla).
+#[derive(Clone, Copy, PartialEq)]
+pub enum Sada {
+    Body,
+    Trasy,
 }
 
-/// Úchopy tras spojené s úchopy Terénu (k ohlášení Open CAD Studiu).
-pub fn spoj_trasy(g: Vec<PluginGrip>) -> Vec<PluginGrip> {
-    spoj(g, &SADA_TRASY, &SADA_TEREN)
-}
-
-/// Nejvíc úchopů na plugin (limit Open CAD Studia).
+/// Nejvíc úchopů na plugin (limit Open CAD Studia; větší sadu odmítne celou).
 pub const MAX_UCHOPU: usize = 4096;
+
+/// Složí sadu k ohlášení: nejdřív trasy a profily, zbytek do limitu body.
+/// Vrací i počet úchopů tras a bodů, které se do ní vešly.
+fn sloz(trasy: &[PluginGrip], body: &[PluginGrip]) -> (Vec<PluginGrip>, usize, usize) {
+    let t = trasy.len().min(MAX_UCHOPU);
+    let b = body.len().min(MAX_UCHOPU - t);
+    (trasy[..t].iter().chain(&body[..b]).cloned().collect(), t, b)
+}
+
+/// Hlášky už vypsané – úchopy se ohlašují po každé změně výkresu, hláška
+/// stačí jednou. Znovu se povolí přepnutím režimu ([`hlasit_znovu`]).
+static HLASENO_LIMIT: AtomicBool = AtomicBool::new(false);
+static HLASENO_ODMITNUTI: AtomicBool = AtomicBool::new(false);
+
+/// Uživatel přepnul režim úchopů – případná hláška se smí vypsat znovu.
+pub fn hlasit_znovu() {
+    HLASENO_LIMIT.store(false, Ordering::SeqCst);
+    HLASENO_ODMITNUTI.store(false, Ordering::SeqCst);
+}
+
+/// Kam se úchopy ohlašují: přímo hostiteli, nebo kanálem z vlákna.
+pub trait Ohlaseni {
+    fn posli_uchopy(&mut self, g: Vec<PluginGrip>) -> Result<(), String>;
+    fn zprava(&mut self, z: &str);
+}
+
+impl Ohlaseni for dyn HostApi + '_ {
+    fn posli_uchopy(&mut self, g: Vec<PluginGrip>) -> Result<(), String> {
+        self.set_plugin_grips(crate::MANIFEST.id, g)
+    }
+    fn zprava(&mut self, z: &str) {
+        self.push_info(z)
+    }
+}
+
+impl Ohlaseni for PresKanal {
+    fn posli_uchopy(&mut self, g: Vec<PluginGrip>) -> Result<(), String> {
+        self.uchopy(g)
+    }
+    fn zprava(&mut self, z: &str) {
+        self.info(z)
+    }
+}
+
+/// Ohlásí úchopy Open CAD Studiu (jediné místo, kudy úchopy jdou). Dodrží
+/// limit a jednou napíše, když se úchopy nevejdou nebo je OCS odmítne.
+/// Vrací, kolik úchopů ze sady `g` je ve výkrese; `Err` = OCS sadu odmítlo.
+pub fn ohlas(kam: &mut (impl Ohlaseni + ?Sized), ci: Sada, g: Vec<PluginGrip>) -> Result<usize, ()> {
+    let (sada, t, b, tras, bodu) = {
+        let mut s = SADY.lock().unwrap_or_else(|e| e.into_inner());
+        match ci {
+            Sada::Body => s.body = g,
+            Sada::Trasy => s.trasy = g,
+        }
+        let (sada, t, b) = sloz(&s.trasy, &s.body);
+        (sada, t, b, s.trasy.len(), s.body.len())
+    };
+    if let Err(e) = kam.posli_uchopy(sada) {
+        if !HLASENO_ODMITNUTI.swap(true, Ordering::SeqCst) {
+            kam.zprava(&trf!("Terén: Open CAD Studio úchopy nepřijalo, ve výkrese se nemusí ukázat správně ({}).", "Terén: Open CAD Studio did not accept the grips, they may not show correctly in the drawing ({}).", e));
+        }
+        return Err(());
+    }
+    if (t < tras || b < bodu) && !HLASENO_LIMIT.swap(true, Ordering::SeqCst) {
+        kam.zprava(&trf!(
+            "Terén: Open CAD Studio dovolí nejvýš {} úchopů. Bez úchopu zůstalo bodů: {}, úchopů tras a profilů: {}.",
+            "Terén: Open CAD Studio allows at most {} grips. Left without a grip – points: {}, alignment and profile grips: {}.",
+            MAX_UCHOPU, bodu - b, tras - t
+        ));
+    }
+    Ok(if ci == Sada::Body { b } else { t })
+}
 
 struct Tah {
     handle: Handle,
@@ -63,16 +129,13 @@ pub fn zapnuto() -> bool {
 }
 
 /// Úchopy pro všechny body výkresu (prázdné, když je režim vypnutý).
-/// Druhá hodnota: kolik bodů se nevešlo.
-pub fn uchopy(doc: &CadDocument) -> (Vec<PluginGrip>, usize) {
+/// Limit hlídá až [`ohlas`].
+pub fn uchopy(doc: &CadDocument) -> Vec<PluginGrip> {
     if !zapnuto() {
-        return (Vec::new(), 0);
+        return Vec::new();
     }
-    let body = cogo::body(doc);
-    let navic = body.len().saturating_sub(MAX_UCHOPU);
-    let g = body
+    cogo::body(doc)
         .iter()
-        .take(MAX_UCHOPU)
         .map(|b| PluginGrip {
             xy_plane: false,
             grip_id: b.handle.value(),
@@ -81,8 +144,7 @@ pub fn uchopy(doc: &CadDocument) -> (Vec<PluginGrip>, usize) {
             axis: None,
             shape: PluginGripShape::Circle,
         })
-        .collect();
-    (g, navic)
+        .collect()
 }
 
 fn posunuty(e: &EntityType, dx: f64, dy: f64) -> EntityType {
@@ -164,7 +226,80 @@ fn posun_bez_skupiny(host: &mut dyn HostApi, h: Handle, dx: f64, dy: f64) {
     }
     // úchopy znovu – bod je jinde
     if let Ok(doc) = v.dokument() {
-        let (g, _) = uchopy(&doc);
-        let _ = v.0.set_plugin_grips(crate::MANIFEST.id, spoj_teren(g));
+        let _ = ohlas(&mut *v.0, Sada::Body, uchopy(&doc));
+    }
+}
+
+#[cfg(test)]
+mod testy {
+    use super::*;
+
+    fn sada(od: u64, n: u64) -> Vec<PluginGrip> {
+        (od..od + n)
+            .map(|i| PluginGrip { xy_plane: false, grip_id: i, anchor: None, point: [i as f64, 0.0, 0.0], axis: None, shape: PluginGripShape::Circle })
+            .collect()
+    }
+
+    fn id(g: &[PluginGrip]) -> Vec<u64> {
+        g.iter().map(|x| x.grip_id).collect()
+    }
+
+    #[test]
+    fn trasy_maji_prednost_pred_body() {
+        let trasy = sada(crate::tra::uchopy::ZNACKA, 50);
+        let body = sada(1, 5000);
+        let (g, t, b) = sloz(&trasy, &body);
+        assert_eq!((g.len(), t, b), (4096, 50, 4046));
+        assert_eq!(id(&g[..50]), id(&trasy));
+        assert_eq!(id(&g[50..]), id(&body[..4046]));
+        // vejde se všechno
+        assert_eq!(sloz(&trasy, &body[..10]).0.len(), 60);
+        // samotné trasy přes limit
+        let (g, t, b) = sloz(&sada(1, 5000), &body);
+        assert_eq!((g.len(), t, b), (4096, 4096, 0));
+    }
+
+    /// Náhrada OCS: přijme nejvýš limit, nebo odmítne všechno.
+    struct Ocs {
+        odmita: bool,
+        sady: Vec<usize>,
+        zpravy: Vec<String>,
+    }
+
+    impl Ohlaseni for Ocs {
+        fn posli_uchopy(&mut self, g: Vec<PluginGrip>) -> Result<(), String> {
+            self.sady.push(g.len());
+            if self.odmita || g.len() > MAX_UCHOPU { Err("cap".into()) } else { Ok(()) }
+        }
+        fn zprava(&mut self, z: &str) {
+            self.zpravy.push(z.into());
+        }
+    }
+
+    #[test]
+    fn hlaska_jen_jednou() {
+        let mut o = Ocs { odmita: false, sady: Vec::new(), zpravy: Vec::new() };
+        hlasit_znovu();
+        assert_eq!(ohlas(&mut o, Sada::Trasy, sada(crate::tra::uchopy::ZNACKA, 50)), Ok(50));
+        assert!(o.zpravy.is_empty());
+        for _ in 0..3 {
+            assert_eq!(ohlas(&mut o, Sada::Body, sada(1, 5000)), Ok(4046));
+        }
+        assert_eq!(o.zpravy.len(), 1, "{:?}", o.zpravy);
+        o.odmita = true;
+        for _ in 0..3 {
+            assert_eq!(ohlas(&mut o, Sada::Body, sada(1, 5000)), Err(()));
+        }
+        assert_eq!(o.zpravy.len(), 2, "{:?}", o.zpravy);
+        // po přepnutí režimu znovu
+        hlasit_znovu();
+        let _ = ohlas(&mut o, Sada::Body, sada(1, 5000));
+        assert_eq!(o.zpravy.len(), 3);
+        assert_eq!(o.sady, vec![50, 4096, 4096, 4096, 4096, 4096, 4096, 4096]);
+        // sady jsou společné pro celý proces
+        o.odmita = false;
+        let _ = ohlas(&mut o, Sada::Trasy, Vec::new());
+        let _ = ohlas(&mut o, Sada::Body, Vec::new());
+        hlasit_znovu();
     }
 }

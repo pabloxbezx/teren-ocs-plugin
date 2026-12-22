@@ -903,7 +903,7 @@ pub fn proved(k: &mut PresKanal) {
             }
         }
     }
-    k.uchopy(crate::uchopy::spoj_trasy(crate::tra::uchopy::uchopy(&doc)));
+    let _ = crate::uchopy::ohlas(k, crate::uchopy::Sada::Trasy, crate::tra::uchopy::uchopy(&doc));
 }
 
 /// Výška terénu (profil povrchu pohledu) ve staničení `s`.

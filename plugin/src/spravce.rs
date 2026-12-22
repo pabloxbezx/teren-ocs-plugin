@@ -807,7 +807,8 @@ fn registruj_quad(k: &mut PresKanal) {
     }
 }
 
-/// Ohlásí úchopy bodů (režim posunu bodů úchopem); vrací jejich počet.
+/// Ohlásí úchopy bodů (režim posunu bodů úchopem); vrací, kolik jich je ve
+/// výkrese (0 i tehdy, když se od posledního ohlášení nic nezměnilo).
 fn obnov_uchopy(k: &mut PresKanal, posledni: &mut Option<u64>) -> usize {
     let Ok(doc) = k.dokument() else { return 0 };
     obnov_uchopy_s(k, &doc, posledni)
@@ -816,21 +817,20 @@ fn obnov_uchopy(k: &mut PresKanal, posledni: &mut Option<u64>) -> usize {
 /// Jako [`obnov_uchopy`] s už staženým snímkem výkresu.
 fn obnov_uchopy_s(k: &mut PresKanal, doc: &CadDocument, posledni: &mut Option<u64>) -> usize {
     use std::hash::{Hash, Hasher};
-    let (g, navic) = crate::uchopy::uchopy(doc);
+    let g = crate::uchopy::uchopy(doc);
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for x in &g {
         x.grip_id.hash(&mut h);
         x.point.iter().for_each(|c| c.to_bits().hash(&mut h));
     }
     let otisk = h.finish();
-    if *posledni != Some(otisk) {
-        *posledni = Some(otisk);
-        k.uchopy(crate::uchopy::spoj_teren(g.clone()));
-        if navic > 0 {
-            k.info(&trf!("Terén: úchopy jen pro prvních {} bodů (dalších {} bez úchopu).", "Terén: grips only for the first {} points ({} more without a grip).", crate::uchopy::MAX_UCHOPU, navic));
-        }
+    if *posledni == Some(otisk) {
+        return 0;
     }
-    g.len()
+    // odmítnutá sada se zkusí při další změně výkresu znovu
+    let r = crate::uchopy::ohlas(k, crate::uchopy::Sada::Body, g);
+    *posledni = r.is_ok().then_some(otisk);
+    r.unwrap_or(0)
 }
 
 const KLID: Duration = Duration::from_millis(600);
@@ -1362,6 +1362,7 @@ impl Pracovnik {
                 let zap = zap.unwrap_or(!crate::uchopy::zapnuto());
                 crate::uchopy::ZAPNUTO.store(zap, Ordering::SeqCst);
                 self.uchopy_hash = None;
+                crate::uchopy::hlasit_znovu();
                 let n = obnov_uchopy(&mut k, &mut self.uchopy_hash);
                 k.panel(HashMap::from([("uchopy".to_string(), DialogValue::Bool(zap))]));
                 if zap {

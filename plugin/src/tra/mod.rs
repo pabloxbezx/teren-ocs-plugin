@@ -286,7 +286,7 @@ fn po_zmene(host: &mut dyn HostApi) {
     let Ok(doc) = PresHost(host).dokument() else { return };
     editor::obnov(host, &doc);
     if uchopy::ZAPNUTO.load(Ordering::SeqCst) {
-        let _ = host.set_plugin_grips(crate::MANIFEST.id, crate::uchopy::spoj_trasy(uchopy::uchopy(&doc)));
+        let _ = crate::uchopy::ohlas(host, crate::uchopy::Sada::Trasy, uchopy::uchopy(&doc));
     }
 }
 
@@ -971,7 +971,7 @@ fn vlastnosti_hotovo(host: &mut dyn HostApi, arg: &str) {
                     v.info(&trf!("Trasy: {}", "Alignments: {}", objekt::popis(&t)));
                 }
                 if uchopy::ZAPNUTO.load(Ordering::SeqCst) {
-                    let _ = host.set_plugin_grips(crate::MANIFEST.id, crate::uchopy::spoj_trasy(uchopy::uchopy(&d)));
+                    let _ = crate::uchopy::ohlas(host, crate::uchopy::Sada::Trasy, uchopy::uchopy(&d));
                 }
             }
         }
@@ -1900,9 +1900,8 @@ fn uchopy_cmd(host: &mut dyn HostApi) {
         Ok(d) => d,
         Err(_) => host.document().clone(),
     };
-    let g = uchopy::uchopy(&doc);
-    let n = g.len();
-    let _ = host.set_plugin_grips(crate::MANIFEST.id, crate::uchopy::spoj_trasy(g));
+    crate::uchopy::hlasit_znovu();
+    let n = crate::uchopy::ohlas(host, crate::uchopy::Sada::Trasy, uchopy::uchopy(&doc)).unwrap_or(0);
     if zap {
         host.push_info(&trf!(
             "Trasy: úchopy zapnuté ({}) – čtverečky posouvají vrcholy, kolečka uprostřed oblouků mění poloměr. Znovu stejným tlačítkem vypnete.", "Alignments: grips on ({}) – squares move vertices, circles in the middle of curves change the radius. The same button turns them off.",
@@ -1944,7 +1943,7 @@ fn prepocitat_cmd(host: &mut dyn HostApi) {
     }
     if uchopy::ZAPNUTO.load(Ordering::SeqCst) {
         if let Ok(d) = v.dokument() {
-            let _ = host.set_plugin_grips(crate::MANIFEST.id, crate::uchopy::spoj_trasy(uchopy::uchopy(&d)));
+            let _ = crate::uchopy::ohlas(host, crate::uchopy::Sada::Trasy, uchopy::uchopy(&d));
         }
     }
 }

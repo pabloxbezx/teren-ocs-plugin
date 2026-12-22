@@ -283,7 +283,7 @@ fn uloz_niveletu(host: &mut dyn HostApi, t: &TahNivelety, v: Vec<VrcholNivelety>
             g.extend(uchopy_pohledu(&p, &nova));
         }
     }
-    let _ = host.set_plugin_grips(crate::MANIFEST.id, crate::uchopy::spoj_trasy(g));
+    let _ = crate::uchopy::ohlas(host, crate::uchopy::Sada::Trasy, g);
     crate::tra::editor::nastav_aktivni(&def.id);
 }
 
@@ -541,7 +541,7 @@ fn uloz(host: &mut dyn HostApi, t: &Tah, v: Vec<Vrchol>) {
     let nova = nova.and_then(|h| nacti_trasu(host, h));
     match nova {
         Some(n) if !ZAPNUTO.load(Ordering::SeqCst) => {
-            let _ = host.set_plugin_grips(crate::MANIFEST.id, crate::uchopy::spoj_trasy(uchopy_trasy(&n)));
+            let _ = crate::uchopy::ohlas(host, crate::uchopy::Sada::Trasy, uchopy_trasy(&n));
             if crate::tra::editor::otevren() {
                 host.update_panel(crate::tra::editor::ID, crate::tra::editor::hodnoty_trasy(Some(&n)));
             }
@@ -674,7 +674,7 @@ fn spust_obnovu(tab: u64) {
                     || crate::tra::editor_nivelety::zvyrazneny_vrchol().is_some()
                 {
                     let g = uchopy(&doc);
-                    k.uchopy(crate::uchopy::spoj_trasy(g));
+                    let _ = crate::uchopy::ohlas(&mut k, crate::uchopy::Sada::Trasy, g);
                 }
                 if crate::tra::editor::otevren() {
                     k.panel_id(crate::tra::editor::ID, crate::tra::editor::hodnoty(&doc));
