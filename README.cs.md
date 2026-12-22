@@ -7,7 +7,23 @@ ve výkrese, upravitelné a vždy jedním krokem Zpět.
 *English: [README.md](README.md)*
 
 > [!TIP]
-> ### 🆕 Novinky ve verzi 1.7.0 · 21. 12. 2026
+> ### 🆕 Novinky ve verzi 1.7.1 · 22. 12. 2026
+>
+> Opravná verze pro Open CAD Studio 2026.52, bez nových funkcí.
+>
+> - **Hranice a díry, které kříží spojnice:** povrch se teď ořízne přesně po
+>   čáře hranice nebo díry. Dřív mohl okraj u spojnice nesedět a Terén hlásil
+>   křížení spojnic, která nebyla. Povrchy, kde spojnice prochází přes hranici
+>   nebo díru, přepočítejte.
+> - **Export LandXML:** díry se zapisují jako díry (`bndType="void"`), ne jako
+>   další vnější hranice.
+> - **Úchopy:** při velkém počtu bodů a zapnutých úchopech tras mohly všechny
+>   úchopy bez hlášky zmizet. Open CAD Studio dovolí 4096 úchopů; přednost
+>   teď mají trasy a profily, zbytek dostanou body. Když na některé body
+>   úchop nezbude, Terén to jednou napíše.
+
+> [!NOTE]
+> ### Novinky ve verzi 1.7.0 · 21. 12. 2026
 >
 > - **Pro Open CAD Studio 2026.52.** Terén 1.6.0 se v něm nenačte; Terén
 >   1.7.0 zase nepoběží v Open CAD Studiu 2026.51 (tam zůstaňte u 1.6.0).
@@ -175,7 +191,7 @@ kontroluje, že obě strany používají stejný formát dat výkresu):
 
 | Open CAD Studio | Terén |
 |---|---|
-| 2026.52 | 1.7.0 |
+| 2026.52 | 1.7.0 – 1.7.1 |
 | 2026.51 | 1.6.0 |
 | 2026.49 | 1.5.1 – 1.5.2 |
 | 2026.48 | 1.5.0 |

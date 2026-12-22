@@ -9,7 +9,23 @@
 *Česky: [README.cs.md](README.cs.md)*
 
 > [!TIP]
-> ### 🆕 What's new in 1.7.0 · 21 December 2026
+> ### 🆕 What's new in 1.7.1 · 22 December 2026
+>
+> A bug-fix release for Open CAD Studio 2026.52, no new features.
+>
+> - **Boundaries and holes crossed by a breakline:** the surface is now
+>   trimmed exactly along the boundary or hole. Before, the edge could be off
+>   next to the breakline and Terén reported crossing breaklines that did not
+>   cross. Recalculate surfaces where a breakline crosses a boundary or hole.
+> - **LandXML export:** holes are written as holes (`bndType="void"`), no
+>   longer as outer boundaries.
+> - **Grips:** with many points and alignment grips on at the same time, all
+>   grips could disappear without a message. Open CAD Studio allows 4096
+>   grips; alignments and profiles now come first, points get the rest, and
+>   Terén says once when some points are left without a grip.
+
+> [!NOTE]
+> ### What's new in 1.7.0 · 21 December 2026
 >
 > - **Open CAD Studio 2026.52.** Built for the current release; 1.6.0 does
 >   not load in it, and 1.7.0 does not run in 2026.51 (stay on 1.6.0 there).
@@ -350,7 +366,7 @@ Manager offers the right one.
 
 | Open CAD Studio | Terén |
 |---|---|
-| 2026.52 | 1.7.0 |
+| 2026.52 | 1.7.0 – 1.7.1 |
 | 2026.51 | 1.6.0 |
 | 2026.49 | 1.5.1 – 1.5.2 |
 | 2026.48 | 1.5.0 |
