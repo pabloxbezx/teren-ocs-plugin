@@ -273,6 +273,33 @@ impl Povrch {
         for polygon in def.hranice.iter().chain(def.diry.iter()) {
             def2.spojnice.extend(prvni.zhusti_na_povrchu(polygon).into_iter().filter(|c| c.len() >= 2));
         }
+        // vrcholy hranic ležící na spojnici se vloží i do ní, jinak se obě čáry kříží
+        let n = def.spojnice.len();
+        let na_hranici: Vec<[f64; 3]> = def2.spojnice[n..].iter().flatten().copied().collect();
+        for s in &mut def2.spojnice[..n] {
+            let mut nova: Vec<[f64; 3]> = Vec::with_capacity(s.len());
+            for w in s.windows(2) {
+                nova.push(w[0]);
+                let (dx, dy) = (w[1][0] - w[0][0], w[1][1] - w[0][1]);
+                let l = dx.hypot(dy);
+                if l <= tolerance_duplicit {
+                    continue;
+                }
+                let mut vlozit: Vec<(f64, [f64; 3])> = na_hranici
+                    .iter()
+                    .filter_map(|q| {
+                        let (ex, ey) = (q[0] - w[0][0], q[1] - w[0][1]);
+                        let t = (ex * dx + ey * dy) / l;
+                        let odstup = (ex * dy - ey * dx).abs() / l;
+                        (odstup < 1e-6 && t > tolerance_duplicit && t < l - tolerance_duplicit).then_some((t, *q))
+                    })
+                    .collect();
+                vlozit.sort_by(|a, b| a.0.total_cmp(&b.0));
+                nova.extend(vlozit.into_iter().map(|v| v.1));
+            }
+            nova.extend(s.last().copied());
+            *s = nova;
+        }
         let mut p = Self::z_definice_vnitrni(&def2, tolerance_duplicit)?;
         // křížení hranic s vlastními úseky se nehlásí jako chyba spojnic
         p.hlaseni.krizeni_spojnic.retain(|(a, b)| {
@@ -956,6 +983,79 @@ mod testy {
         let z = p.vyska(x0 + 0.5, y0 + 5.0).unwrap();
         assert!((z - 300.05).abs() < 1e-9, "{z}");
         assert!(p.hlaseni.krizeni_spojnic.is_empty());
+    }
+
+    /// Plocha uzavřeného polygonu (kladná).
+    fn plocha_polygonu(h: &[[f64; 2]]) -> f64 {
+        let o = h[0];
+        let n = h.len();
+        (0..n)
+            .map(|i| {
+                let (p, q) = (h[i], h[(i + 1) % n]);
+                (p[0] - o[0]) * (q[1] - o[1]) - (q[0] - o[0]) * (p[1] - o[1])
+            })
+            .sum::<f64>()
+            .abs()
+            / 2.0
+    }
+
+    #[test]
+    fn spojnice_pres_hranici_neposkodi_orez() {
+        let (x0, y0) = (-823000.0, -1070000.0);
+        let def = Definice {
+            body: mrizka(11, 1.0, x0, y0),
+            spojnice: vec![vec![[x0 + 0.13, y0 + 3.21, 300.0], [x0 + 9.87, y0 + 5.68, 301.0]]],
+            hranice: vec![vec![[x0 + 1.52, y0 + 1.13], [x0 + 8.41, y0 + 1.27], [x0 + 8.16, y0 + 8.61], [x0 + 1.74, y0 + 8.39]]],
+            ..Default::default()
+        };
+        let plocha = plocha_polygonu(&def.hranice[0]);
+        let p = Povrch::z_definice(&def, 0.001).unwrap();
+        assert!((p.statistika().plocha_2d - plocha).abs() < 1e-3, "{} != {plocha}", p.statistika().plocha_2d);
+        assert!(p.hlaseni.krizeni_spojnic.is_empty());
+    }
+
+    #[test]
+    fn spojnice_pres_diru_neposkodi_orez() {
+        let (x0, y0) = (-823000.0, -1070000.0);
+        let def = Definice {
+            body: mrizka(11, 1.0, x0, y0),
+            spojnice: vec![vec![[x0 + 0.13, y0 + 3.21, 300.0], [x0 + 9.87, y0 + 5.68, 301.0]]],
+            diry: vec![vec![[x0 + 3.27, y0 + 2.61], [x0 + 6.83, y0 + 2.74], [x0 + 6.58, y0 + 6.91], [x0 + 3.41, y0 + 6.67]]],
+            ..Default::default()
+        };
+        let plocha = 100.0 - plocha_polygonu(&def.diry[0]);
+        let p = Povrch::z_definice(&def, 0.001).unwrap();
+        assert!((p.statistika().plocha_2d - plocha).abs() < 1e-3, "{} != {plocha}", p.statistika().plocha_2d);
+        assert!(p.hlaseni.krizeni_spojnic.is_empty(), "{:?}", p.hlaseni.krizeni_spojnic);
+    }
+
+    #[test]
+    fn spojnice_krizi_hranici_vickrat() {
+        let (x0, y0) = (-823000.0, -1070000.0);
+        // hranice tvaru U: jeden úsek spojnice ji kříží čtyřikrát, lomená
+        // spojnice pod ní dvakrát na každém ze dvou úseků
+        let def = Definice {
+            body: mrizka(11, 1.0, x0, y0),
+            spojnice: vec![
+                vec![[x0 + 0.23, y0 + 6.31, 300.0], [x0 + 9.77, y0 + 7.12, 301.0]],
+                vec![[x0 + 0.31, y0 + 0.47, 300.0], [x0 + 4.63, y0 + 3.17, 300.5], [x0 + 9.71, y0 + 0.38, 301.0]],
+            ],
+            hranice: vec![vec![
+                [x0 + 1.13, y0 + 1.57],
+                [x0 + 8.87, y0 + 1.64],
+                [x0 + 8.71, y0 + 8.83],
+                [x0 + 6.42, y0 + 8.76],
+                [x0 + 6.33, y0 + 4.29],
+                [x0 + 3.58, y0 + 4.21],
+                [x0 + 3.47, y0 + 8.69],
+                [x0 + 1.29, y0 + 8.58],
+            ]],
+            ..Default::default()
+        };
+        let plocha = plocha_polygonu(&def.hranice[0]);
+        let p = Povrch::z_definice(&def, 0.001).unwrap();
+        assert!((p.statistika().plocha_2d - plocha).abs() < 1e-3, "{} != {plocha}", p.statistika().plocha_2d);
+        assert!(p.hlaseni.krizeni_spojnic.is_empty(), "{:?}", p.hlaseni.krizeni_spojnic);
     }
 
     #[test]
