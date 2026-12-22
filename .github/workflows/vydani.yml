@@ -40,7 +40,9 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libxkbcommon-dev
       - name: Tests
-        run: cargo test --release -p teren --lib
+        run: cargo test --release --locked -p teren -p trasy -p teren_lang
+      - name: Tests (plugin)
+        run: cargo test --release --locked -p teren_plugin --lib
       - name: Build
         run: cargo build --release --locked -p teren_plugin
       - name: Rename
