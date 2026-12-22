@@ -59,6 +59,8 @@ pub const HRANY: [f64; 5] = [0.0, 20.0, 40.0, 80.0, 150.0];
 pub struct Uprava {
     pub e: Editace,
     pub zapnuto: bool,
+    /// Úprava převzatá z nativního povrchu OCS (GUID jeho definice).
+    pub ocs: Option<crate::vazba::Guid>,
 }
 
 /// Skupina bodů v definici povrchu.
@@ -105,6 +107,8 @@ pub struct ZaznamPovrchu {
     pub stat: StatUlozena,
     /// Blok, na který vložení skutečně odkazuje.
     pub blok_vlozeni: String,
+    /// Nativní povrch OCS, který z tohoto povrchu vznikl.
+    pub vazba: Option<crate::vazba::Vazba>,
 }
 
 pub struct Hladiny {
@@ -142,6 +146,7 @@ impl ZaznamPovrchu {
             otisk: String::new(),
             stat: StatUlozena::default(),
             blok_vlozeni: String::new(),
+            vazba: None,
         }
     }
 
@@ -197,6 +202,16 @@ impl ZaznamPovrchu {
         ));
         for u in &self.upravy {
             s(format!("u={}|{}", u.zapnuto as u8, u.e.zapis()));
+            // patří k úpravě před ním; starší verze Terénu klíč přeskočí
+            if let Some(g) = &u.ocs {
+                s(format!("uocs={}", crate::vazba::guid_text(g)));
+            }
+        }
+        if let Some(v) = &self.vazba {
+            s(format!("ocs={:X}|{}", v.handle.value(), crate::vazba::guid_text(&v.povrch)));
+            for g in &v.prevzate {
+                s(format!("ocsp={}", crate::vazba::guid_text(g)));
+            }
         }
         r
     }
@@ -256,8 +271,27 @@ impl ZaznamPovrchu {
                 "u" => {
                     if let Some((zap, e)) = v.split_once('|') {
                         if let Some(e) = Editace::precti(e) {
-                            z.upravy.push(Uprava { e, zapnuto: zap != "0" });
+                            z.upravy.push(Uprava { e, zapnuto: zap != "0", ocs: None });
                         }
+                    }
+                }
+                "uocs" => {
+                    if let Some(u) = z.upravy.last_mut() {
+                        u.ocs = crate::vazba::guid_z_textu(v);
+                    }
+                }
+                "ocs" => {
+                    z.vazba = v.split_once('|').and_then(|(h, g)| {
+                        Some(crate::vazba::Vazba {
+                            handle: Handle::new(u64::from_str_radix(h, 16).ok()?),
+                            povrch: crate::vazba::guid_z_textu(g)?,
+                            prevzate: Vec::new(),
+                        })
+                    });
+                }
+                "ocsp" => {
+                    if let (Some(vz), Some(g)) = (&mut z.vazba, crate::vazba::guid_z_textu(v)) {
+                        vz.prevzate.push(g);
                     }
                 }
                 _ => {}
@@ -295,7 +329,7 @@ impl ZaznamPovrchu {
         z.interval = cisla[0];
         z.hlavni = cisla[1];
         z.max_hrana = (cisla[2] > 0.0).then_some(cisla[2]);
-        z.upravy = retezce[5..].iter().filter_map(|t| Editace::precti(t)).map(|e| Uprava { e, zapnuto: true }).collect();
+        z.upravy = retezce[5..].iter().filter_map(|t| Editace::precti(t)).map(|e| Uprava { e, zapnuto: true, ocs: None }).collect();
         Some(z)
     }
 }
@@ -704,7 +738,7 @@ pub fn definice(doc: &CadDocument, z: &ZaznamPovrchu) -> Zdroje {
     let body_vykresu = cogo::body(doc);
     let vsechny_body: Vec<Bod> = body_vykresu.iter().map(|b| b.bod.clone()).collect();
     let mut upravy = z.upravy.clone();
-    upravy.extend(znacky_uprav(doc, &z.id).into_iter().map(|(_, e)| Uprava { e, zapnuto: true }));
+    upravy.extend(znacky_uprav(doc, &z.id).into_iter().map(|(_, e)| Uprava { e, zapnuto: true, ocs: None }));
     let editace = upravy.iter().filter(|u| u.zapnuto).map(|u| u.e.clone()).collect();
     let mut def = Definice { max_hrana: z.max_hrana, editace, ..Default::default() };
     let mut polozky = Vec::new();
@@ -1165,7 +1199,7 @@ pub fn prestav_s(v: &mut dyn Vykres, z: &mut ZaznamPovrchu, doc: Option<CadDocum
     // značky úprav se převezmou do definice a z výkresu zmizí
     let znacky = znacky_uprav(&doc, &z.id);
     for (hn, e) in &znacky {
-        z.upravy.push(Uprava { e: e.clone(), zapnuto: true });
+        z.upravy.push(Uprava { e: e.clone(), zapnuto: true, ocs: None });
         v.odeber(*hn);
     }
 

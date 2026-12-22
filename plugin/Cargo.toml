@@ -26,6 +26,10 @@ egui_extras = { version = "0.36.2", default-features = false, features = ["svg"]
 winit = { version = "0.30", default-features = false, features = ["x11", "rwh_06"] }
 arboard = { version = "3", default-features = false }
 
+[dev-dependencies]
+# výpočet povrchů OCS – testy převzetí úprav proti skutečnému chování OCS
+ocs_tin = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "6d073d11ca3f9e1df9ea021bbc12fbf9d6023a09" }
+
 # systémový dialog výběru souboru (okno importu); jinde přetažení a cesta
 [target.'cfg(windows)'.dependencies]
 rfd = "0.18.0"

@@ -25,6 +25,7 @@ impl Okno {
     pub(super) fn strom_povrchu_ocs(&mut self, ui: &mut egui::Ui, stav: &StavSpravce) {
         for p in &stav.povrchy_ocs {
             let u = Uzel::PovrchOcs(p.handle.value());
+            let z_terenu = stav.povrchy.iter().find(|t| t.vazba.as_ref().is_some_and(|v| v.handle == p.handle));
             let r = super::strom::polozka(
                 ui,
                 self.uzel == u,
@@ -33,7 +34,10 @@ impl Okno {
                 &[super::strom::Vpravo::Pocet(tr("nativní OCS", "native OCS").into())],
                 false,
             )
-            .on_hover_text(tr("Nativní povrch Open CAD Studia – jen čtení", "Native Open CAD Studio surface – read only"));
+            .on_hover_text(match z_terenu {
+                Some(t) => trf!("Nativní povrch Open CAD Studia, propojený s povrchem Terénu „{}“", "Native Open CAD Studio surface, linked to the Terén surface \"{}\"", t.jmeno),
+                None => tr("Nativní povrch Open CAD Studia – jen čtení", "Native Open CAD Studio surface – read only").to_string(),
+            });
             if r.clicked() {
                 self.vyber_uzel(u);
             }
@@ -53,6 +57,14 @@ impl Okno {
         karta::nadpis_karty(ui, &Ikona::Svg(ik!("ter_povrch_novy")), &p.jmeno, |ui| {
             karta::pilulka(ui, tr("nativní povrch OCS", "native OCS surface"), MODRA);
         });
+        if let Some(t) = stav.povrchy.iter().find(|t| t.vazba.as_ref().is_some_and(|v| v.handle == p.handle)) {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr("Propojeno s povrchem Terénu:", "Linked to the Terén surface:")).color(SEDA));
+                if ui.link(&t.jmeno).clicked() {
+                    self.vyber_uzel(Uzel::Povrch(t.id.clone()));
+                }
+            });
+        }
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             karta::kpi(ui, &p.bodu.to_string(), tr("bodů", "points"));

@@ -27,6 +27,7 @@ mod hladiny;
 mod uchopy;
 #[cfg(feature = "ukazka")]
 pub mod ukazka;
+mod vazba;
 mod vykres;
 #[cfg(feature = "ukazka")]
 mod vzor_vykresu;
@@ -291,6 +292,7 @@ impl CadModule for TerenModule {
                         },
                         RibbonItem::LabeledTool(tool("TER_PREPOCITAT", tr("Přepočítat povrch", "Recalculate surface"), ikona!("ter_prepocitat"))),
                         RibbonItem::LabeledTool(tool("TER_POVRCH_NATIVNI", tr("Nativní povrch OCS z povrchu Terénu", "Native OCS surface from Terén surface"), ikona!("ter_povrch_novy"))),
+                        RibbonItem::LabeledTool(tool("TER_PREVZIT_Z_OCS", tr("Převzít úpravy z OCS", "Take over edits from OCS"), ikona!("ter_prepocitat"))),
                         RibbonItem::LabeledTool(tool("TER_POVRCH_OCS", tr("Nativní povrch OCS z bodů OCS", "Native OCS surface from OCS points"), ikona!("ter_povrch_novy"))),
                         RibbonItem::LabeledTool(tool("TER_NAJIT", tr("Ukázat v Prospektoru", "Show in Prospector"), ikona!("ter_ukazat_v_prospektoru"))),
                         RibbonItem::LabeledDropdown {
@@ -475,6 +477,7 @@ const POPISY_NASTROJU: &[(&str, &str, &str)] = &[
     ("TER_PRIDAT_BOD", "Přidat bod – přidá do aktivního povrchu bod (výšku zadáte v okně, návrh z povrchu).", "klikejte nebo zadejte x,y,z · Enter = konec"),
     ("TER_ODEBRAT_BOD", "Odebrat bod – vynechá bod z aktivního povrchu (bod ve výkrese zůstane).", "klikejte na vrcholy · Enter = konec"),
     ("TER_POVRCH_NATIVNI", "Nativní povrch OCS z povrchu Terénu – předá Open CAD Studiu trojúhelníky aktivního povrchu Terénu (i s úpravami) na hladinu C-TOPO; když to nejde, předá body, spojnice a první hranici příkazu CREATESURFACE. Povrch Terénu zůstane.", "bez dalšího zadání"),
+    ("TER_PREVZIT_Z_OCS", "Převzít úpravy z OCS – úpravy, které jste příkazy Open CAD Studia udělali na nativním povrchu vytvořeném z aktivního povrchu Terénu (otočení hrany, přidání a smazání bodu, zvednutí), zapíše do úprav povrchu Terénu a povrch přepočítá.", "bez dalšího zadání"),
     ("TER_POVRCH_OCS", "Nativní povrch OCS z bodů OCS – vybere všechny nativní body Open CAD Studia (karta Civil) a vytvoří z nich nativní povrch příkazem CREATESURFACE.", "bez dalšího zadání"),
     ("TER_VYSKA", "Výška v bodě – ukáže a popíše výšku v místě kliknutí: vybraného nativního povrchu OCS, jinak aktivního povrchu Terénu.", "klikejte · Enter = konec"),
     ("TER_BOD", "Ruční bod – vytvoří bod zaměření s dalším volným číslem.", "klikněte nebo zadejte x,y, výšku pak zadáte v okně · Enter = konec"),
@@ -1346,6 +1349,13 @@ impl TerenPlugin {
                 povrch_ocs(host, &doc);
             }
             "TER_POVRCH_NATIVNI" => povrch_nativni_z_terenu(host),
+            "TER_PREVZIT_Z_OCS" => {
+                let mut v = PresHost(host);
+                if let Some((z, _)) = aktivni(&mut v) {
+                    proved(&mut v, spravce::Akce::PrevzitUpravy(z.id));
+                    spravce::posli(spravce::Akce::Obnovit);
+                }
+            }
             "TER_VYSKA" => {
                 let vyber = host.selection();
                 let mut v = PresHost(host);

@@ -53,6 +53,13 @@ pub enum Editace {
     PridatHranu([f64; 2], [f64; 2]),
     /// Odstraní oba trojúhelníky u hrany mezi dvěma vrcholy.
     SmazatHranu([f64; 2], [f64; 2]),
+    /// Zvedne (záporně sníží) celý povrch, jak v tu chvíli je; body přidané
+    /// později mají svou výšku.
+    Zvednout(f64),
+    /// Vloží bod do hotové sítě: rozdělí jen trojúhelník (nebo hranu), ve
+    /// kterém leží, ostatní trojúhelníky nechá. Na místě vrcholu mu dá
+    /// novou výšku. Tak body přidává Open CAD Studio.
+    VlozitBod([f64; 3]),
 }
 
 impl Editace {
@@ -65,6 +72,8 @@ impl Editace {
             Editace::SmazatTrojuhelnik([x, y]) => format!("ST;{x};{y}"),
             Editace::PridatHranu([x1, y1], [x2, y2]) => format!("PH;{x1};{y1};{x2};{y2}"),
             Editace::SmazatHranu([x1, y1], [x2, y2]) => format!("SH;{x1};{y1};{x2};{y2}"),
+            Editace::Zvednout(d) => format!("ZV;{d}"),
+            Editace::VlozitBod([x, y, z]) => format!("VB;{x};{y};{z}"),
         }
     }
 
@@ -79,6 +88,8 @@ impl Editace {
             ("ST", [x, y]) => Editace::SmazatTrojuhelnik([*x, *y]),
             ("PH", [a, b, c, d]) => Editace::PridatHranu([*a, *b], [*c, *d]),
             ("SH", [a, b, c, d]) => Editace::SmazatHranu([*a, *b], [*c, *d]),
+            ("VB", [x, y, z]) => Editace::VlozitBod([*x, *y, *z]),
+            ("ZV", [d]) if d.is_finite() => Editace::Zvednout(*d),
             _ => return None,
         })
     }
@@ -91,18 +102,21 @@ impl Editace {
             Editace::SmazatTrojuhelnik(_) => tr("smazání trojúhelníku", "triangle deletion"),
             Editace::PridatHranu(..) => tr("přidání hrany", "edge addition"),
             Editace::SmazatHranu(..) => tr("smazání hrany", "edge deletion"),
+            Editace::Zvednout(_) => tr("zvednutí povrchu", "surface raise"),
+            Editace::VlozitBod(_) => tr("vložení bodu do trojúhelníku", "point inserted into a triangle"),
         }
     }
 
-    /// Místo úpravy (pro ukázání ve výkrese).
-    pub fn poloha(&self) -> [f64; 2] {
-        match self {
-            Editace::PridatBod([x, y, _]) => [*x, *y],
+    /// Místo úpravy (pro ukázání ve výkrese); `None` = týká se celého povrchu.
+    pub fn poloha(&self) -> Option<[f64; 2]> {
+        Some(match self {
+            Editace::Zvednout(_) => return None,
+            Editace::PridatBod([x, y, _]) | Editace::VlozitBod([x, y, _]) => [*x, *y],
             Editace::OdebratBod(p) | Editace::SmazatTrojuhelnik(p) => *p,
             Editace::OtocitHranu(a, b) | Editace::PridatHranu(a, b) | Editace::SmazatHranu(a, b) => {
                 [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]
             }
-        }
+        })
     }
 }
 
@@ -215,6 +229,16 @@ fn orient(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> f64 {
     (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
 }
 
+/// Leží `d` uvnitř kružnice opsané trojúhelníku `a b c` (proti směru hodin)?
+fn v_kruznici(a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64)) -> bool {
+    let r = |p: (f64, f64)| {
+        let (x, y) = (p.0 - d.0, p.1 - d.1);
+        (x, y, x * x + y * y)
+    };
+    let (a, b, c) = (r(a), r(b), r(c));
+    a.0 * (b.1 * c.2 - b.2 * c.1) - a.1 * (b.0 * c.2 - b.2 * c.0) + a.2 * (b.0 * c.1 - b.1 * c.0) > 1e-9
+}
+
 /// Bod uvnitř polygonu (paprsková metoda).
 pub fn uvnitr(polygon: &[[f64; 2]], x: f64, y: f64) -> bool {
     let n = polygon.len();
@@ -264,6 +288,31 @@ impl Povrch {
     /// spočte povrch bez nich, hranice se zhustí v průsečících s jeho
     /// hranami a výšky se z něj interpolují. Ořez tak sedí přesně na čáru.
     pub fn z_definice(def: &Definice, tolerance_duplicit: f64) -> Result<Self, ChybaPovrchu> {
+        // Zvednutí se přičte až k hotovému povrchu (výšky hranic se berou
+        // z mezivýpočtu, jinak by se započetlo dvakrát). Bod přidaný až po
+        // zvednutí má svou výšku, proto se o předchozí zvednutí předem sníží.
+        let mut zvednuti = 0.0;
+        let mut posunuta: Option<Definice> = None;
+        for (i, e) in def.editace.iter().enumerate() {
+            match e {
+                Editace::Zvednout(d) => zvednuti += d,
+                Editace::PridatBod(p) if zvednuti != 0.0 => {
+                    posunuta.get_or_insert_with(|| def.clone()).editace[i] = Editace::PridatBod([p[0], p[1], p[2] - zvednuti]);
+                }
+                Editace::VlozitBod(p) if zvednuti != 0.0 => {
+                    posunuta.get_or_insert_with(|| def.clone()).editace[i] = Editace::VlozitBod([p[0], p[1], p[2] - zvednuti]);
+                }
+                _ => {}
+            }
+        }
+        let mut p = Self::z_definice_bez_zvednuti(posunuta.as_ref().unwrap_or(def), tolerance_duplicit)?;
+        if zvednuti != 0.0 {
+            p.vrcholy.iter_mut().for_each(|v| v.z += zvednuti);
+        }
+        Ok(p)
+    }
+
+    fn z_definice_bez_zvednuti(def: &Definice, tolerance_duplicit: f64) -> Result<Self, ChybaPovrchu> {
         if def.hranice.is_empty() && def.diry.is_empty() {
             return Self::z_definice_vnitrni(def, tolerance_duplicit);
         }
@@ -565,12 +614,20 @@ impl Povrch {
 
         povrch.hlaseni.nepouzite_editace.extend(nepouzite_pred);
         // topologické editace v pořadí zadání
+        let mut volne: HashSet<(usize, usize)> = HashSet::new();
         for (i, e) in def.editace.iter().enumerate() {
             let ok = match e {
                 Editace::OtocitHranu(a, b) => povrch.otoc_hranu_global(*a, *b).is_ok(),
+                Editace::VlozitBod(p) => {
+                    // vložený bod, který se později odebral, se nevloží
+                    let odebrany = def.editace[i + 1..]
+                        .iter()
+                        .any(|e| matches!(e, Editace::OdebratBod(o) if (o[0] - p[0]).hypot(o[1] - p[1]) <= TOL_EDITACE));
+                    odebrany || povrch.vloz_bod(*p, &mut volne)
+                }
                 Editace::SmazatTrojuhelnik(p) => povrch.smaz_trojuhelnik_global(p[0], p[1]),
                 Editace::SmazatHranu(a, b) => povrch.smaz_hranu_global(*a, *b),
-                Editace::PridatBod(_) | Editace::OdebratBod(_) | Editace::PridatHranu(..) => true,
+                Editace::PridatBod(_) | Editace::OdebratBod(_) | Editace::PridatHranu(..) | Editace::Zvednout(_) => true,
             };
             if !ok {
                 povrch.hlaseni.nepouzite_editace.push(i);
@@ -695,6 +752,62 @@ impl Povrch {
             (Some(ia), Some(ib)) => self.smaz_hranu(ia, ib) > 0,
             _ => false,
         }
+    }
+
+    /// Vloží bod do trojúhelníku nebo na hranu, ve kterých leží; na místě
+    /// vrcholu mu dá výšku. `volne` jsou hrany vzniklé předchozím vkládáním –
+    /// jen ty se smí kvůli novému bodu otočit, původní síť zůstává.
+    /// `false` = bod leží mimo povrch.
+    pub fn vloz_bod(&mut self, bod: [f64; 3], volne: &mut HashSet<(usize, usize)>) -> bool {
+        const NA_HRANE: f64 = 1e-4;
+        let (x, y) = (bod[0] - self.pocatek.0, bod[1] - self.pocatek.1);
+        if let Some(i) = self.najdi_vrchol_lok(x, y, 0.001) {
+            self.vrcholy[i].z = bod[2];
+            return true;
+        }
+        let Some(t) = self.trojuhelnik_v_bode(bod[0], bod[1]) else { return false };
+        let n = self.vrcholy.len();
+        self.vrcholy.push(Vrchol { x, y, z: bod[2], bod: None });
+        let pt = |v: &[Vrchol], i: usize| (v[i].x, v[i].y);
+        let tri = self.trojuhelniky[t];
+        let na_hrane = (0..3).map(|k| (tri[k], tri[(k + 1) % 3])).find(|&(a, b)| {
+            let (pa, pb) = (pt(&self.vrcholy, a), pt(&self.vrcholy, b));
+            orient(pa, pb, (x, y)).abs() / (pb.0 - pa.0).hypot(pb.1 - pa.1).max(1e-12) < NA_HRANE
+        });
+        // okraj díry po odebraných trojúhelnících, proti směru hodin
+        let mut okraj: Vec<(usize, usize)> = Vec::new();
+        let delene: Vec<usize> = match na_hrane {
+            Some((a, b)) => (0..self.trojuhelniky.len()).filter(|&i| self.trojuhelniky[i].contains(&a) && self.trojuhelniky[i].contains(&b)).collect(),
+            None => vec![t],
+        };
+        for &i in delene.iter().rev() {
+            let u = self.trojuhelniky.swap_remove(i);
+            okraj.extend((0..3).map(|k| (u[k], u[(k + 1) % 3])).filter(|&(a, b)| na_hrane.is_none_or(|(p, q)| klic(a, b) != klic(p, q))));
+        }
+        if let Some((a, b)) = na_hrane {
+            if self.povinne_hrany.remove(&klic(a, b)) {
+                self.povinne_hrany.extend([klic(a, n), klic(n, b)]);
+            }
+            volne.remove(&klic(a, b));
+        }
+        // hrany vzniklé dřívějším vkládáním se otočí, když nový bod leží
+        // v kružnici opsané sousednímu trojúhelníku
+        while let Some((a, b)) = okraj.pop() {
+            let soused = volne.contains(&klic(a, b)).then(|| self.trojuhelniky.iter().position(|u| u.contains(&a) && u.contains(&b) && !u.contains(&n))).flatten();
+            if let Some(i) = soused {
+                let u = self.trojuhelniky[i];
+                let [p, q, r] = u.map(|i| pt(&self.vrcholy, i));
+                if v_kruznici(p, q, r, (x, y)) {
+                    self.trojuhelniky.swap_remove(i);
+                    volne.remove(&klic(a, b));
+                    okraj.extend((0..3).map(|k| (u[k], u[(k + 1) % 3])).filter(|&(c, d)| klic(c, d) != klic(a, b)));
+                    continue;
+                }
+            }
+            self.trojuhelniky.push([a, b, n]);
+            volne.extend([klic(a, n), klic(b, n)]);
+        }
+        true
     }
 
     /// Index trojúhelníku obsahujícího globální bod.
@@ -1056,6 +1169,43 @@ mod testy {
         let p = Povrch::z_definice(&def, 0.001).unwrap();
         assert!((p.statistika().plocha_2d - plocha).abs() < 1e-3, "{} != {plocha}", p.statistika().plocha_2d);
         assert!(p.hlaseni.krizeni_spojnic.is_empty(), "{:?}", p.hlaseni.krizeni_spojnic);
+    }
+
+    #[test]
+    fn vlozeni_bodu_rozdeli_jen_trojuhelnik() {
+        let def = Definice { body: mrizka(5, 1.0, 100.0, 200.0), ..Default::default() };
+        let pred = Povrch::z_definice(&def, 0.001).unwrap();
+        let s = |e: Vec<Editace>| Povrch::z_definice(&Definice { editace: e, ..def.clone() }, 0.001).unwrap();
+        // uvnitř trojúhelníku +2, na vnitřní hraně +2, na okraji +1, na vrcholu 0
+        for (x, y, o) in [(101.3, 201.2, 2), (102.0, 201.4, 2), (100.0, 202.5, 1), (102.0, 202.0, 0)] {
+            let p = s(vec![Editace::VlozitBod([x, y, 999.0])]);
+            assert_eq!(p.trojuhelniky.len(), pred.trojuhelniky.len() + o, "{x} {y}");
+            assert!((p.vyska(x, y).unwrap() - 999.0).abs() < 1e-6);
+            assert!((p.statistika().plocha_2d - pred.statistika().plocha_2d).abs() < 1e-9);
+            assert!(p.trojuhelniky.iter().all(|t| { let [a, b, c] = t.map(|i| (p.vrcholy[i].x, p.vrcholy[i].y)); orient(a, b, c) > 0.0 }));
+        }
+        assert_eq!(s(vec![Editace::VlozitBod([0.0, 0.0, 1.0])]).hlaseni.nepouzite_editace, vec![0]);
+        assert_eq!(s(vec![Editace::VlozitBod([101.3, 201.2, 9.0]), Editace::OdebratBod([101.3, 201.2])]).trojuhelniky.len(), pred.trojuhelniky.len());
+        let e = Editace::VlozitBod([1.5, 2.5, 3.5]);
+        assert_eq!(Editace::precti(&e.zapis()), Some(e));
+    }
+
+    #[test]
+    fn zvednuti_povrchu_i_s_hranici() {
+        let hranice = vec![vec![[1.3, 1.2], [8.6, 1.4], [8.4, 8.7], [1.6, 8.5]]];
+        let def = Definice { body: mrizka(11, 1.0, 0.0, 0.0), hranice, ..Default::default() };
+        let pred = Povrch::z_definice(&def, 0.001).unwrap();
+        let editace = vec![Editace::Zvednout(2.5), Editace::PridatBod([4.5, 4.4, 300.0]), Editace::Zvednout(-0.5)];
+        let po = Povrch::z_definice(&Definice { editace, ..def }, 0.001).unwrap();
+        // zvednutí se nezapočte u hranice dvakrát
+        for (x, y) in [(1.5, 1.4), (3.2, 7.1), (8.3, 8.4)] {
+            let rozdil = po.vyska(x, y).unwrap() - pred.vyska(x, y).unwrap();
+            assert!((rozdil - 2.0).abs() < 1e-6, "{x} {y}: {rozdil}");
+        }
+        // bod přidaný mezi zvednutími dostane jen to druhé
+        assert!((po.vyska(4.5, 4.4).unwrap() - 299.5).abs() < 1e-6);
+        assert!(po.hlaseni.nepouzite_editace.is_empty());
+        assert_eq!(Editace::precti(&Editace::Zvednout(-0.25).zapis()), Some(Editace::Zvednout(-0.25)));
     }
 
     #[test]

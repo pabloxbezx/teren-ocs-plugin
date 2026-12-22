@@ -199,7 +199,9 @@ impl EditacePovrchu {
                         let zb = self.povrch.vyska(b[0], b[1]).unwrap_or(0.0);
                         EntityType::Line(Line::from_points(Vector3::new(a[0], a[1], za), Vector3::new(b[0], b[1], zb)))
                     }
-                    Editace::PridatBod(p) => EntityType::Point(Point::from_coords(p[0], p[1], p[2])),
+                    Editace::PridatBod(p) | Editace::VlozitBod(p) => EntityType::Point(Point::from_coords(p[0], p[1], p[2])),
+                    // z klikání nevzniká (jen převzetím z OCS)
+                    Editace::Zvednout(_) => EntityType::Point(Point::from_coords(self.povrch.pocatek.0, self.povrch.pocatek.1, 0.0)),
                     Editace::OdebratBod(p) | Editace::SmazatTrojuhelnik(p) => {
                         EntityType::Point(Point::from_coords(p[0], p[1], 0.0))
                     }

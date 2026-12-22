@@ -63,6 +63,8 @@ pub struct PrehledPovrchu {
     pub vylouceno_bodu: usize,
     pub polozky: Vec<Polozka>,
     pub upravy: Vec<Uprava>,
+    /// Propojený nativní povrch OCS.
+    pub vazba: Option<crate::vazba::PrehledVazby>,
     pub hlaseni: Option<Hlaseni>,
 }
 
@@ -354,6 +356,8 @@ pub enum Akce {
     /// Nativní povrch OCS: z povrchu Terénu (id, LANDXMLIMPORT) nebo
     /// (`None`, CREATESURFACE) ze všech nativních bodů OCS.
     NativniPovrch(Option<String>),
+    /// Převezme do povrchu Terénu úpravy udělané v OCS na propojeném nativním povrchu.
+    PrevzitUpravy(String),
     /// Vybere objekty a spustí příkaz Open CAD Studia (úpravy nativních objektů).
     PrikazOcs(Vec<Handle>, String),
     /// Export povrchu do souboru: (id, cesta, LandXML = true / DXF 3D plochy = false).
@@ -781,6 +785,8 @@ struct Pracovnik {
     cekajici: HashMap<u64, Instant>,
     /// Má karta povrch s automatickým přepočtem?
     ma_auto: HashMap<u64, bool>,
+    /// Úpravy z OCS, které se už jednou převzaly samy (po Zpět se neopakují).
+    prevzate_z_ocs: std::collections::HashSet<crate::vazba::Guid>,
     /// Naposledy viděné měřítko poznámek výkresu (podle karty).
     meritka: HashMap<u64, String>,
     odlozene: Vec<Odlozena>,
@@ -1247,15 +1253,29 @@ impl Pracovnik {
         let vse = povrchy::povrchy(doc);
         self.ma_auto.insert(tab, vse.iter().any(|z| z.auto));
         let mut zmena = false;
-        let zastarale: Vec<_> = vse.into_iter().filter(|z| z.auto && povrchy::zastaraly(doc, z)).collect();
+        // nové úpravy na propojeném nativním povrchu; každá jen jednou, aby
+        // šlo převzetí vrátit krokem Zpět a hned se neopakovalo
+        let nove = |z: &ZaznamPovrchu| crate::vazba::zmeny(doc, z).map_or(Vec::new(), |zm| zm.nove.into_iter().map(|n| n.0).collect::<Vec<_>>());
+        let prevzit = |z: &ZaznamPovrchu| nove(z).iter().any(|g| !self.prevzate_z_ocs.contains(g));
+        let zastarale: Vec<_> = vse.into_iter().filter(|z| z.auto).map(|z| (prevzit(&z), z)).filter(|(p, z)| *p || povrchy::zastaraly(doc, z)).collect();
         // režim „po dokončení úprav“ / pozastaveno: přepočítá se později
         if !zastarale.is_empty() && !crate::prepocet::smi() {
             crate::prepocet::odloz();
             return false;
         }
         let jediny = zastarale.len() == 1;
-        for mut z in zastarale {
-            {
+        for (prevzit, mut z) in zastarale {
+            if prevzit {
+                zmena = true;
+                self.prevzate_z_ocs.extend(nove(&z));
+                k.zpet(tr("Převzít úpravy z OCS", "Take over edits from OCS"));
+                let snimek = if jediny { Ok(doc.clone()) } else { k.dokument() };
+                match snimek.and_then(|d| crate::vazba::prevezmi_a_prestav(k, d, &mut z)) {
+                    Ok(t) => k.info(&trf!("Terén: {}", "Terén: {}", t)),
+                    Err(e) => k.chyba(&trf!("Terén: převzetí úprav „{}“: {}", "Terén: taking over edits of \"{}\": {}", z.jmeno, e)),
+                }
+                k.konec_kroku();
+            } else {
                 zmena = true;
                 k.zpet(tr("Automatický přepočet povrchu", "Automatic surface recalculation"));
                 // první (a obvykle jediný) přepočet nad už staženým snímkem
@@ -1428,7 +1448,7 @@ impl Pracovnik {
         // dlouhé akce: průběh ve stavovém řádku
         let prubeh = matches!(
             a,
-            Akce::Import(_) | Akce::NovyPovrch(_) | Akce::NovyPovrchPas(..) | Akce::PovrchZeSkupiny(..) | Akce::Prepocitat(_) | Akce::NativniPovrch(_)
+            Akce::Import(_) | Akce::NovyPovrch(_) | Akce::NovyPovrchPas(..) | Akce::PovrchZeSkupiny(..) | Akce::Prepocitat(_) | Akce::NativniPovrch(_) | Akce::PrevzitUpravy(_)
         );
         if prubeh {
             k.stavovy_radek(Some(&format!("{}…", nazev_kroku(&a))));
@@ -1752,7 +1772,7 @@ impl Pracovnik {
                 let doc = k.dokument()?;
                 let mut z = povrchy::aktivni(&doc)?;
                 Self::prevezmi_znacky(k, &doc, &mut z);
-                z.upravy.push(Uprava { e: teren::povrch::Editace::OdebratBod([x, y]), zapnuto: true });
+                z.upravy.push(Uprava { e: teren::povrch::Editace::OdebratBod([x, y]), zapnuto: true, ocs: None });
                 Self::prestav(k, &mut z, tr("Odebrat bod z povrchu", "Remove point from surface"))
             }
 
@@ -2183,6 +2203,14 @@ impl Pracovnik {
                 let (z, doc) = Self::zaznam(k, &id)?;
                 crate::povrch_ocs::z_terenu_a_vypis(k, &doc, &z, &[]).map(Some)
             }
+            Akce::PrevzitUpravy(id) => {
+                let (mut z, doc) = Self::zaznam(k, &id)?;
+                if crate::vazba::zmeny(&doc, &z).is_some_and(|zm| zm.pocet() == 0) {
+                    return Ok(Some(trf!("„{}“: v OCS nejsou žádné nové úpravy", "\"{}\": there are no new edits in OCS", z.jmeno)));
+                }
+                k.zpet(tr("Převzít úpravy z OCS", "Take over edits from OCS"));
+                crate::vazba::prevezmi_a_prestav(k, doc, &mut z).map(Some)
+            }
             Akce::NativniPovrch(None) => {
                 let zadani = crate::povrch_ocs::zadani_z_bodu_ocs(&k.dokument()?);
                 crate::povrch_ocs::vytvor_a_vypis(k, &zadani, &[]).map(Some)
@@ -2292,7 +2320,7 @@ impl Pracovnik {
     /// aby indexy v okně odpovídaly.
     fn prevezmi_znacky(k: &mut dyn Vykres, doc: &CadDocument, z: &mut ZaznamPovrchu) {
         for (h, e) in povrchy::znacky_uprav(doc, &z.id) {
-            z.upravy.push(Uprava { e, zapnuto: true });
+            z.upravy.push(Uprava { e, zapnuto: true, ocs: None });
             k.odeber(h);
         }
     }
@@ -2402,6 +2430,7 @@ pub fn prehled(doc: &CadDocument) -> Prehled {
         .cloned()
         .map(|z| {
             let zdroje = povrchy::definice(doc, &z);
+            let vazba = crate::vazba::prehled(doc, &z);
             let zastaraly = povrchy::otisk(&z, &zdroje) != z.otisk || zdroje.upravy.len() != z.upravy.len();
             let skupiny_povrchu = z
                 .skupiny
@@ -2432,6 +2461,7 @@ pub fn prehled(doc: &CadDocument) -> Prehled {
                 vylouceno_bodu: zdroje.vylouceno_bodu,
                 polozky: zdroje.polozky,
                 upravy: zdroje.upravy,
+                vazba,
                 hlaseni: hlaseni.get(&z.id).cloned(),
                 id: z.id,
                 jmeno: z.jmeno,
@@ -2511,6 +2541,8 @@ fn nazev_kroku(a: &Akce) -> &'static str {
     match a {
         Akce::Import(..) => tr("Terén: import bodů", "Terén: point import"),
         Akce::Prepocitat(_) => tr("Terén: přepočet povrchu", "Terén: surface recalculation"),
+        Akce::NativniPovrch(_) => tr("Terén: nativní povrch OCS", "Terén: native OCS surface"),
+        Akce::PrevzitUpravy(_) => tr("Terén: převzetí úprav z OCS", "Terén: taking over OCS edits"),
         Akce::Smazat(_) => tr("Terén: smazání povrchu", "Terén: surface deletion"),
         Akce::Nastav(..) => tr("Terén: vlastnosti povrchu", "Terén: surface properties"),
         Akce::BodUpravit(..) => tr("Terén: úprava bodu", "Terén: point edit"),

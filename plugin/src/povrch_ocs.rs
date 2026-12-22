@@ -24,6 +24,8 @@ pub struct PovrchOcs {
     pub trojuhelniku: usize,
     /// Rozsah výšek použitých vrcholů (bez trojúhelníků `None`).
     pub vysky: Option<(f64, f64)>,
+    pub plocha_2d: f64,
+    pub plocha_3d: f64,
     /// Rozsah v půdorysu (x0, y0, x1, y1).
     pub rozsah: Option<[f64; 4]>,
     /// Součet pro hlídání změn (počty a souřadnice).
@@ -61,7 +63,7 @@ fn cti(e: &EntityType) -> Option<(Handle, String, String, Option<TinSurface>)> {
 }
 
 fn souhrn(handle: Handle, jmeno: String, hladina: String, tin: Option<&TinSurface>) -> PovrchOcs {
-    let mut p = PovrchOcs { handle, jmeno, hladina, bodu: 0, trojuhelniku: 0, vysky: None, rozsah: None, otisk: 0 };
+    let mut p = PovrchOcs { handle, jmeno, hladina, bodu: 0, trojuhelniku: 0, vysky: None, plocha_2d: 0.0, plocha_3d: 0.0, rozsah: None, otisk: 0 };
     let Some(t) = tin else { return p };
     let mut pouzity = vec![false; t.vertices.len()];
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -71,6 +73,11 @@ fn souhrn(handle: Handle, jmeno: String, hladina: String, tin: Option<&TinSurfac
             continue;
         }
         p.trojuhelniku += 1;
+        let [a, b, c] = tr.vertices.map(|v| t.vertices[v as usize].position);
+        let (u, w) = ([b.x - a.x, b.y - a.y, b.z - a.z], [c.x - a.x, c.y - a.y, c.z - a.z]);
+        let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+        p.plocha_2d += 0.5 * n[2].abs();
+        p.plocha_3d += 0.5 * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
         for &v in &tr.vertices {
             pouzity[v as usize] = true;
             pridej(v as u64);
@@ -97,6 +104,11 @@ fn souhrn(handle: Handle, jmeno: String, hladina: String, tin: Option<&TinSurfac
 /// Nativní povrchy ve výkrese (v pořadí výkresu).
 pub fn povrchy(doc: &CadDocument) -> Vec<PovrchOcs> {
     doc.model_space_entities().filter_map(cti).map(|(h, j, l, t)| souhrn(h, j, l, t.as_ref())).collect()
+}
+
+/// Jeden nativní povrch.
+pub fn povrch(doc: &CadDocument, h: Handle) -> Option<PovrchOcs> {
+    cti(doc.get_entity(h)?).map(|(h, j, l, t)| souhrn(h, j, l, t.as_ref()))
 }
 
 /// Je ve výkrese aspoň jeden nativní povrch? (bez dekódování triangulace)
@@ -259,15 +271,40 @@ pub fn z_terenu_a_vypis(v: &mut dyn crate::vykres::Vykres, doc: &CadDocument, z:
             );
             v.info(&trf!("Terén: {}", "Terén: {}", t));
             v.vyber(Vec::new());
+            // jen u povrchu uloženého ve výkrese (průvodce umí i přímo nativní)
+            if z.insert != Handle::NULL {
+                if let Err(e) = propoj(v, z, &jmeno) {
+                    v.chyba(&trf!("Terén: nativní povrch se nepodařilo propojit: {}", "Terén: the native surface could not be linked: {}", e));
+                }
+            }
+            v.konec_kroku();
             return Ok(t);
         }
-        Err(e) => e,
+        Err(e) => {
+            v.konec_kroku();
+            e
+        }
     };
     v.info(&trf!("Terén: z trojúhelníků to nejde ({}) – zkouším CREATESURFACE", "Terén: creating from triangles did not work ({}) – trying CREATESURFACE", chyba));
     let doc = v.dokument()?;
     let (zadani, mut chybi) = zadani_z_povrchu(&doc, z);
     chybi.extend(navic.iter().cloned());
     vytvor_a_vypis(v, &zadani, &chybi)
+}
+
+/// Zapíše k povrchu Terénu, který nativní povrch z něj vznikl.
+fn propoj(v: &mut dyn crate::vykres::Vykres, z: &crate::povrchy::ZaznamPovrchu, jmeno: &str) -> Result<(), String> {
+    use crate::lang::tr;
+    let doc = v.dokument()?;
+    let h = povrchy(&doc).into_iter().find(|p| p.jmeno.eq_ignore_ascii_case(jmeno)).ok_or(tr("ve výkrese není", "it is not in the drawing"))?.handle;
+    let mut z = z.clone();
+    z.vazba = Some(crate::vazba::nova(&doc, h).ok_or(tr("jeho definici nejde přečíst", "its definition cannot be read"))?);
+    // úpravy jsou už zapečené v trojúhelnících nového povrchu
+    z.upravy.iter_mut().for_each(|u| u.ocs = None);
+    if !crate::povrchy::uloz_zaznam(v, &z) {
+        return Err(tr("záznam povrchu nejde uložit", "the surface record cannot be saved").into());
+    }
+    Ok(())
 }
 
 /// Hladina nativních povrchů vytvořených z povrchů Terénu (OCS ji
@@ -277,6 +314,11 @@ pub const HLADINA: &str = "C-TOPO";
 /// Vrcholy a trojúhelníky pro `CivilTinSurfaceCreate`: jen vrcholy použité
 /// v trojúhelnících (přečíslované), souřadnice výkresu, trojúhelníky proti
 /// směru hodin jako v Terénu.
+///
+/// Poloha se zaokrouhlí na 2⁻²⁰ m (asi 0,001 mm). OCS si trojúhelníky při
+/// první úpravě posune na mřížku 2⁻²⁴ m a upravovaný vrchol pak hledá
+/// s tolerancí 1e-9 m – bez zaokrouhlení by ho nenašlo a smazání bodu by
+/// tiše nic neudělalo.
 pub fn sit_pro_ocs(p: &teren::povrch::Povrch) -> (Vec<[f64; 3]>, Vec<[u32; 3]>) {
     let pouzite = p.pouzite_vrcholy();
     let mut nove = vec![u32::MAX; p.vrcholy.len()];
@@ -285,11 +327,16 @@ pub fn sit_pro_ocs(p: &teren::povrch::Povrch) -> (Vec<[f64; 3]>, Vec<[u32; 3]>) 
         if u {
             nove[i] = vrcholy.len() as u32;
             let (x, y, z) = p.globalni(i);
-            vrcholy.push([x, y, z]);
+            vrcholy.push([na_mrizku(x), na_mrizku(y), z]);
         }
     }
     let troj = p.trojuhelniky.iter().map(|t| [nove[t[0]], nove[t[1]], nove[t[2]]]).collect();
     (vrcholy, troj)
+}
+
+fn na_mrizku(v: f64) -> f64 {
+    const DILKU: f64 = 1_048_576.0;
+    (v * DILKU).round() / DILKU
 }
 
 /// Jméno, které ještě žádný nativní povrch nemá (`jmeno`, `jmeno (2)`…).
@@ -318,6 +365,8 @@ fn pres_tin(v: &mut dyn crate::vykres::Vykres, doc: &CadDocument, z: &crate::pov
     let n = triangles.len();
     let obsazena: Vec<String> = povrchy(doc).into_iter().map(|s| s.jmeno).collect();
     let name = volne_jmeno(&z.jmeno, &obsazena);
+    // povrch i zápis propojení = jeden krok Zpět (zavře ho `z_terenu_a_vypis`)
+    v.zpet(crate::lang::tr("Nativní povrch OCS", "Native OCS surface"));
     if !doc.layers.iter().any(|l| l.name.eq_ignore_ascii_case(HLADINA)) {
         v.hladina(ocs_plugin_api::host::LayerConfig { name: HLADINA.into(), ..Default::default() });
     }

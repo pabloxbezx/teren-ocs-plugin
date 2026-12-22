@@ -84,6 +84,7 @@ fn data() -> StavSpravce {
             vylouceno_bodu: 41,
             polozky: vec![polozka(0x2001, DruhPolozky::Hranice, 42, 286.4), polozka(0x2002, DruhPolozky::Spojnice, 7, 48.2)],
             upravy: vec![],
+            vazba: Some(crate::vazba::PrehledVazby { handle: Handle::new(0x4001), jmeno: "Stávající terén".into(), ceka: 2, lisi: true }), // i18n:ne
             hlaseni: None,
         },
         PrehledPovrchu {
@@ -103,6 +104,7 @@ fn data() -> StavSpravce {
             vylouceno_bodu: 48,
             polozky: (0..14).map(|i| polozka(0x3000 + i, DruhPolozky::Spojnice, 4 + i as usize, 12.0 + i as f64 * 3.1)).collect(),
             upravy: vec![],
+            vazba: None,
             hlaseni: None,
         },
     ];

@@ -383,13 +383,17 @@ impl Okno {
                 if p.upozorneni() > 0 {
                     vpravo.push(Vpravo::Odznak(format!("⚠ {}", p.upozorneni()), ORANZOVA));
                 }
-                vpravo.push(Vpravo::Tecka(if p.zastaraly { ORANZOVA } else { ZELENA }));
+                let ceka = p.vazba.as_ref().map_or(0, |v| v.ceka);
+                vpravo.push(Vpravo::Tecka(if p.zastaraly || ceka > 0 { ORANZOVA } else { ZELENA }));
                 let ikona = if skryty { Ikona::Svg(ik!("ter_sp_skryt")) } else { Ikona::Svg(ik!("ter_vrstevnice")) };
                 let mut tip = vec![if p.zastaraly {
                     tr("zastaralý – zdroje se od přepočtu změnily", "out of date – the sources changed since the last recalculation").to_string()
                 } else {
                     tr("aktuální", "up to date").to_string()
                 }];
+                if ceka > 0 {
+                    tip.push(trf!("úpravy z OCS k převzetí: {}", "edits from OCS to take over: {}", ceka));
+                }
                 if p.aktivni {
                     tip.push(tr("★ aktivní povrch (s ním pracují nástroje Úpravy a Nový bod na povrchu)", "★ active surface (used by the Edits tools and New point on surface)").into());
                 }

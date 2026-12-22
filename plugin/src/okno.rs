@@ -3428,8 +3428,10 @@ fn detail_upozorneni(ui: &mut egui::Ui, p: &PrehledPovrchu) {
         ui.horizontal(|ui| {
             ui.label(trf!("Úprava bez účinku: {}", "Edit without effect: {}", popis));
             if let Some(u) = p.upravy.iter().filter(|u| u.zapnuto).nth(i) {
-                if ui.small_button(tr("Ukázat", "Show")).clicked() {
-                    spravce::posli(Akce::Ukazat(u.e.poloha(), 5.0, Vec::new()));
+                if let Some(kde) = u.e.poloha() {
+                    if ui.small_button(tr("Ukázat", "Show")).clicked() {
+                        spravce::posli(Akce::Ukazat(kde, 5.0, Vec::new()));
+                    }
                 }
             }
         });
@@ -3452,11 +3454,20 @@ fn detail_upravy(ui: &mut egui::Ui, p: &PrehledPovrchu) {
     for (i, u) in p.upravy.iter().enumerate() {
         ui.horizontal(|ui| {
             let mut zap = u.zapnuto;
-            if ui.checkbox(&mut zap, format!("{}. {}", i + 1, u.e.popis())).changed() {
+            let mut popis = format!("{}. {}", i + 1, u.e.popis());
+            if let teren::povrch::Editace::Zvednout(d) = &u.e {
+                popis.push_str(&format!(" {} m", cz(*d, 3)));
+            }
+            if ui.checkbox(&mut zap, popis).changed() {
                 spravce::posli(Akce::UpravaZapnout(id.clone(), i, zap));
             }
-            if ui.small_button(tr("Ukázat", "Show")).clicked() {
-                spravce::posli(Akce::Ukazat(u.e.poloha(), 5.0, Vec::new()));
+            if u.ocs.is_some() {
+                ui.label(RichText::new(tr("z OCS", "from OCS")).color(SEDA)).on_hover_text(tr("převzato z propojeného nativního povrchu", "taken over from the linked native surface"));
+            }
+            if let Some(kde) = u.e.poloha() {
+                if ui.small_button(tr("Ukázat", "Show")).clicked() {
+                    spravce::posli(Akce::Ukazat(kde, 5.0, Vec::new()));
+                }
             }
             if ui.small_button(tr("Smazat", "Delete")).clicked() {
                 spravce::posli(Akce::UpravaSmazat(id.clone(), i));

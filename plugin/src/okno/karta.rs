@@ -279,6 +279,12 @@ impl Okno {
                 if p.aktivni {
                     pilulka(ui, tr("★ aktivní", "★ active"), MODRA).on_hover_text(tr("s aktivním povrchem pracují nástroje Úpravy a Nový bod na povrchu", "the Edits tools and New point on surface work with the active surface"));
                 }
+                if let Some(v) = &p.vazba {
+                    if v.ceka > 0 {
+                        pilulka(ui, &trf!("● úpravy z OCS: {}", "● edits from OCS: {}", v.ceka), ORANZOVA)
+                            .on_hover_text(tr("na propojeném nativním povrchu jsou úpravy, které povrch Terénu ještě nemá", "the linked native surface has edits the Terén surface does not have yet"));
+                    }
+                }
                 if skryty {
                     pilulka(ui, tr("skrytý", "hidden"), SEDA).on_hover_text(tr("styl Nezobrazovat – povrch se počítá, ale nekreslí", "style Do not display – the surface is computed but not drawn"));
                 }
@@ -295,6 +301,35 @@ impl Okno {
             kpi(ui, &format!("{} m²", cz(s.plocha_2d, 0)), tr("plocha 2D", "2D area")).on_hover_text(trf!("plocha 3D {} m²", "3D area {} m²", cz(s.plocha_3d, 1)));
         });
 
+        // ── propojený nativní povrch ──
+        if let Some(v) = &p.vazba {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(tr("Nativní povrch OCS:", "Native OCS surface:")).color(SEDA));
+                if ui.link(&v.jmeno).clicked() {
+                    self.vyber_uzel(Uzel::PovrchOcs(v.handle.value()));
+                }
+                if v.ceka > 0 {
+                    if tlacitko(ui, Some(ik!("ter_prepocitat")), &trf!("Převzít úpravy z OCS ({})", "Take over edits from OCS ({})", v.ceka), true)
+                        .on_hover_text(tr(
+                            "Úpravy udělané příkazy Open CAD Studia zapíše do úprav povrchu Terénu a povrch přepočítá.",
+                            "Writes the edits made with Open CAD Studio commands into the Terén surface's edits and recalculates it.",
+                        ))
+                        .clicked()
+                    {
+                        spravce::posli(Akce::PrevzitUpravy(id.clone()));
+                    }
+                } else if v.lisi {
+                    ui.label(RichText::new(tr("má jiné trojúhelníky", "has different triangles")).color(ORANZOVA)).on_hover_text(tr(
+                        "Povrch Terénu se od vytvoření nativního povrchu změnil, nebo OCS po úpravě rozdělilo trojúhelníky jinak. Nový nativní povrch vytvoříte tlačítkem níže, původní pak ve výkrese smažte.",
+                        "The Terén surface changed since the native surface was created, or OCS split the triangles differently after an edit. Create a new native surface with the button below, then delete the old one in the drawing.",
+                    ));
+                } else {
+                    ui.label(RichText::new(tr("shodný", "identical")).color(ZELENA));
+                }
+            });
+        }
+
         // ── akce ──
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
@@ -310,8 +345,8 @@ impl Okno {
             }
             if tlacitko(ui, Some(ik!("ter_povrch_novy")), tr("Nativní povrch OCS z tohoto", "Native OCS surface from this"), false)
                 .on_hover_text(tr(
-                    "Trojúhelníky povrchu (i s úpravami) načte příkazem LANDXMLIMPORT, záložně předá body a spojnice příkazu CREATESURFACE. Povrch Terénu zůstane.",
-                    "Loads the surface's triangles (edits included) with LANDXMLIMPORT; as a fallback passes the points and breaklines to CREATESURFACE. The Terén surface stays.",
+                    "Předá Open CAD Studiu trojúhelníky povrchu (i s úpravami) a oba povrchy propojí: úpravy udělané v OCS pak převezmete zpět. Povrch Terénu zůstane.",
+                    "Passes the surface's triangles (edits included) to Open CAD Studio and links both surfaces: edits made in OCS can then be taken over. The Terén surface stays.",
                 ))
                 .clicked()
             {
