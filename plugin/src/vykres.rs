@@ -355,6 +355,14 @@ impl PresKanal {
         let _ = self.pozadavek(PluginRequest::SetStatusText { slot: "cz.fluvio.teren".into(), text: text.map(Into::into) });
     }
 
+    /// Karta výkresu, ke které kanál patří (0 = nejde zjistit).
+    pub fn karta(&mut self) -> u64 {
+        match self.pozadavek(PluginRequest::GetTabId) {
+            Ok(PluginResponse::TabId(t)) => t,
+            _ => 0,
+        }
+    }
+
     /// Pošle úchopy pluginu (nahradí předchozí). Volat přes
     /// [`crate::uchopy::ohlas`] – ta hlídá limit a hlásí odmítnutí.
     pub fn uchopy(&mut self, g: Vec<ocs_plugin_api::host::PluginGrip>) -> Result<(), String> {

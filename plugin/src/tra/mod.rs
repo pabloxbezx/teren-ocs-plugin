@@ -1901,6 +1901,9 @@ fn uchopy_cmd(host: &mut dyn HostApi) {
         Err(_) => host.document().clone(),
     };
     crate::uchopy::hlasit_znovu();
+    if !zap {
+        crate::uchopy::zapomen(crate::uchopy::Sada::Trasy);
+    }
     let n = crate::uchopy::ohlas(host, crate::uchopy::Sada::Trasy, uchopy::uchopy(&doc)).unwrap_or(0);
     if zap {
         host.push_info(&trf!(

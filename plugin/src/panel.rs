@@ -145,7 +145,8 @@ pub fn akce(control_id: &str, action: &str, value: Option<DialogValue>) {
             s.aktualni.insert(control_id.into(), t);
         }),
         ("styl", Some(DialogValue::Choice { index, .. })) => stav(|s| s.styl = index),
-        ("uchopy", Some(DialogValue::Bool(b))) => spravce::posli(Akce::Uchopy(Some(b))),
+        // stejná hodnota = ozvěna naší vlastní změny pole, ne klik uživatele
+        ("uchopy", Some(DialogValue::Bool(b))) if b != crate::uchopy::zapnuto() => spravce::posli(Akce::Uchopy(Some(b))),
         ("ulozit", _) if action == "click" => ulozit(),
         ("ukazat", _) if action == "click" => {
             let h = stav(|s| s.body.clone());

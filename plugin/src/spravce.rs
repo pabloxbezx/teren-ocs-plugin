@@ -559,6 +559,7 @@ fn kanal(tab: u64) -> Option<PresKanal> {
 
 /// Karta výkresu se zavřela (`DocumentTabClosed`): její kanál už nikdo neobslouží.
 pub fn karta_zavrena(tab: u64) {
+    crate::uchopy::karta_zavrena(tab);
     crate::vykres::ladeni(&format!("kanál: zavřena karta {tab}, aktivní {:?}", *zamek(&sdilene().aktivni_tab))); // i18n:ne
     karty::zavrena(&mut zamek(&sdilene().kanaly), &mut zamek(&sdilene().aktivni_tab), tab);
     if let Some(tx) = zamek(&sdilene().tx).as_ref() {
@@ -819,6 +820,8 @@ fn obnov_uchopy_s(k: &mut PresKanal, doc: &CadDocument, posledni: &mut Option<u6
     use std::hash::{Hash, Hasher};
     let g = crate::uchopy::uchopy(doc);
     let mut h = std::collections::hash_map::DefaultHasher::new();
+    // karta: kopie výkresu má stejné body, ale úchopy se musí ohlásit i v ní
+    k.karta().hash(&mut h);
     for x in &g {
         x.grip_id.hash(&mut h);
         x.point.iter().for_each(|c| c.to_bits().hash(&mut h));
@@ -1363,6 +1366,9 @@ impl Pracovnik {
                 crate::uchopy::ZAPNUTO.store(zap, Ordering::SeqCst);
                 self.uchopy_hash = None;
                 crate::uchopy::hlasit_znovu();
+                if !zap {
+                    crate::uchopy::zapomen(crate::uchopy::Sada::Body);
+                }
                 let n = obnov_uchopy(&mut k, &mut self.uchopy_hash);
                 k.panel(HashMap::from([("uchopy".to_string(), DialogValue::Bool(zap))]));
                 if zap {
