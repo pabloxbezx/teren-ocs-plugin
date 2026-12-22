@@ -22,8 +22,9 @@ use crate::styly;
 use crate::vykres::Vykres;
 
 /// Jméno souboru (bez cesty) – ukládá se k bodům jako zdroj importu.
+/// Bere `/` i `\` na všech systémech (`Path` zná `\` jen na Windows).
 pub fn jmeno_souboru(cesta: &str) -> String {
-    std::path::Path::new(cesta).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| cesta.to_string())
+    cesta.rsplit(['/', '\\']).find(|c| !c.is_empty()).unwrap_or(cesta).to_string()
 }
 
 /// Skupina pro body z importovaného souboru (pokud ještě není).
