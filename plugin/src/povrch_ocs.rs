@@ -2,7 +2,7 @@
 //! a tvorba z trojúhelníků Terénu (`CivilTinSurfaceCreate`, API 72) nebo
 //! příkazem CREATESURFACE. Úpravy nativního povrchu dělá OCS samo.
 
-use ocs_plugin_api::host::codec::classes::civil::TinSurface;
+use ocs_plugin_api::host::codec::classes::aec::civil::TinSurface;
 use ocs_plugin_api::host::codec::entities::ExtendedEntityData;
 use ocs_plugin_api::host::{CommandRequest, Document as CadDocument, EntityType, Handle};
 use trasy::profil::Troj;
@@ -45,7 +45,7 @@ pub fn id_povrchu(h: Handle) -> String {
 /// Triangulace a název nativního povrchu z entity (jiná entita → `None`).
 fn cti(e: &EntityType) -> Option<(Handle, String, String, Option<TinSurface>)> {
     let EntityType::Extended(x) = e else { return None };
-    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let ExtendedEntityData::Civil(a) = &x.data else { return None };
     if a.dxf_name != TRIDA {
         return None;
     }
@@ -114,7 +114,7 @@ pub fn povrch(doc: &CadDocument, h: Handle) -> Option<PovrchOcs> {
 /// Je ve výkrese aspoň jeden nativní povrch? (bez dekódování triangulace)
 pub fn handly(doc: &CadDocument) -> Vec<Handle> {
     doc.model_space_entities()
-        .filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == TRIDA)))
+        .filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == TRIDA)))
         .map(|e| e.common().handle)
         .collect()
 }
@@ -424,7 +424,7 @@ pub fn vytvor(p: &mut dyn Prikazy, z: &Zadani) -> Result<String, String> {
 #[cfg(test)]
 pub(crate) mod testy {
     use super::*;
-    use ocs_plugin_api::host::codec::classes::civil;
+    use ocs_plugin_api::host::codec::classes::aec::civil;
     use ocs_plugin_api::host::codec::types::{DxfVersion, Vector3};
 
     /// Výkres s nativním povrchem z civil writeru (rovina z = 100 + x/10 + y/20).

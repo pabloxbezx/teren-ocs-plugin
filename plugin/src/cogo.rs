@@ -1666,7 +1666,7 @@ pub fn skupiny_ocs(doc: &CadDocument) -> Vec<(String, Vec<u32>)> {
     doc.objects
         .values()
         .filter_map(|o| match o {
-            ObjectType::Arch(a) if a.dxf_name == "AECC_POINT_PG" => {
+            ObjectType::Civil(a) if a.dxf_name == "AECC_POINT_PG" => {
                 let jmeno = a.decode().strings.first().cloned().unwrap_or_default();
                 Some((jmeno, a.point_group_numbers()))
             }
@@ -1681,7 +1681,7 @@ pub fn body_ocs(doc: &CadDocument) -> Vec<BodOcs> {
     let mut entity = std::collections::HashMap::new();
     for e in doc.model_space_entities() {
         if let EntityType::Extended(x) = e {
-            if let ExtendedEntityData::Arch(a) = &x.data {
+            if let ExtendedEntityData::Civil(a) = &x.data {
                 if a.dxf_name == TRIDA_BODU_OCS {
                     if let Some(n) = a.cogo_point_number() {
                         entity.insert(n, e.common().handle);
@@ -1691,7 +1691,7 @@ pub fn body_ocs(doc: &CadDocument) -> Vec<BodOcs> {
         }
     }
     let skupiny = skupiny_ocs(doc);
-    ocs_plugin_api::host::codec::classes::civil::cogo_points(doc)
+    ocs_plugin_api::host::codec::classes::aec::civil::cogo_points(doc)
         .into_iter()
         .filter(|b| b.position.x.is_finite() && b.position.y.is_finite() && b.position.z.is_finite())
         .map(|b| BodOcs {
@@ -1714,7 +1714,7 @@ pub fn handly_bodu_ocs(doc: &CadDocument) -> Vec<Handle> {
     doc.model_space_entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == TRIDA_BODU_OCS => Some(e.common().handle),
+                ExtendedEntityData::Civil(a) if a.dxf_name == TRIDA_BODU_OCS => Some(e.common().handle),
                 _ => None,
             },
             _ => None,
@@ -1725,7 +1725,7 @@ pub fn handly_bodu_ocs(doc: &CadDocument) -> Vec<Handle> {
 #[cfg(test)]
 mod testy_ocs {
     use super::*;
-    use ocs_plugin_api::host::codec::classes::civil;
+    use ocs_plugin_api::host::codec::classes::aec::civil;
 
     #[test]
     fn cte_nativni_body_ocs() {

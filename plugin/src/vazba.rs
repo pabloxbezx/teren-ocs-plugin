@@ -10,7 +10,7 @@
 
 use std::collections::HashSet;
 
-use ocs_plugin_api::host::codec::classes::civil::{TinDefinition, TinOperation};
+use ocs_plugin_api::host::codec::classes::aec::civil::{TinDefinition, TinOperation};
 use ocs_plugin_api::host::codec::entities::ExtendedEntityData;
 use ocs_plugin_api::host::{Document as CadDocument, EntityType, Handle};
 use teren::povrch::{Editace, Povrch};
@@ -50,7 +50,7 @@ pub fn guid_z_textu(t: &str) -> Option<Guid> {
 /// Definice nativního povrchu (`None` = objekt není, nebo nejdou přečíst).
 fn definice(doc: &CadDocument, h: Handle) -> Option<Vec<TinDefinition>> {
     let EntityType::Extended(x) = doc.get_entity(h)? else { return None };
-    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let ExtendedEntityData::Civil(a) = &x.data else { return None };
     if a.dxf_name != crate::povrch_ocs::TRIDA {
         return None;
     }
@@ -287,7 +287,7 @@ pub fn prevezmi_a_prestav(v: &mut dyn crate::vykres::Vykres, doc: CadDocument, z
 mod testy {
     use super::*;
     use crate::vykres::Vykres;
-    use ocs_plugin_api::host::codec::classes::civil as c3d;
+    use ocs_plugin_api::host::codec::classes::aec::civil as c3d;
     use ocs_plugin_api::host::codec::types::{DxfVersion, Vector2, Vector3};
     use ocs_plugin_api::host::codec::xdata::ExtendedDataRecord;
     use ocs_plugin_api::host::{LayerConfig, TableOperation};
