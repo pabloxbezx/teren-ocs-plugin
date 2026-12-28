@@ -8,7 +8,7 @@
 //! převzal. Co je v definicích navíc, čeká na převzetí; převzatá úprava,
 //! která z definic zmizela (Zpět v OCS), se při převzetí odebere.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::classes::aec::civil::{TinDefinition, TinOperation};
 use ocs_plugin_api::host::codec::entities::ExtendedEntityData;
@@ -145,6 +145,53 @@ impl Stav<'_> {
         Ok(([a.0, a.1], [b.0, b.1]))
     }
 
+    /// V pravidelné mřížce jde čtverec rozdělit oběma úhlopříčkami stejně
+    /// dobře a po smazání bodu může Terén zvolit jinou než OCS. Otočí hrany,
+    /// které vznikly až přepočtem (nejsou v `puvodni`) a OCS má druhou
+    /// úhlopříčku. Hrany, které se nezměnily, nechá – mohl je upravit uživatel.
+    fn srovnej_hrany(&mut self, puvodni: &HashSet<(Uzel, Uzel)>, nativni: &[[[f64; 3]; 3]]) -> Result<(), String> {
+        let ocs: HashSet<(Uzel, Uzel)> = nativni
+            .iter()
+            .flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])])
+            .map(|(a, b)| hrana_uzlu(uzel(a[0], a[1]), uzel(b[0], b[1])))
+            .collect();
+        // jedno otočení může umožnit další
+        for _ in 0..10 {
+            let p = self.povrch()?;
+            let u = |i: usize| {
+                let (x, y, _) = p.globalni(i);
+                uzel(x, y)
+            };
+            let mut protejsi: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+            for t in &p.trojuhelniky {
+                for (a, b, c) in [(t[0], t[1], t[2]), (t[1], t[2], t[0]), (t[2], t[0], t[1])] {
+                    protejsi.entry((a.min(b), a.max(b))).or_default().push(c);
+                }
+            }
+            let mut otocit: Vec<(usize, usize)> = protejsi
+                .into_iter()
+                .filter(|((a, b), c)| {
+                    let h = hrana_uzlu(u(*a), u(*b));
+                    c.len() == 2 && !ocs.contains(&h) && !puvodni.contains(&h) && ocs.contains(&hrana_uzlu(u(c[0]), u(c[1])))
+                })
+                .map(|(h, _)| h)
+                .collect();
+            otocit.sort_unstable();
+            let mut zmena = false;
+            for (a, b) in otocit {
+                let (ka, kb) = self.konce((a, b))?;
+                if self.povrch()?.otoc_hranu(a, b).is_ok() {
+                    self.pridej(Editace::OtocitHranu(ka, kb), false);
+                    zmena = true;
+                }
+            }
+            if !zmena {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     fn proved(&mut self, op: &TinOperation) -> Result<(), String> {
         match op {
             TinOperation::SwapEdge(p) => {
@@ -219,6 +266,10 @@ pub fn prevezmi(doc: &CadDocument, z: &mut ZaznamPovrchu) -> Result<Prevzeti, St
         return Ok(r);
     }
     let def = povrchy::definice(doc, z).definice;
+    // smazání bodu Terén počítá celou síť znovu, OCS jen opraví okolí
+    let mazani = zm.nove.iter().rev().find(|n| matches!(n.1, TinOperation::DeleteVertex(_) | TinOperation::MoveVertex { .. })).map(|n| n.0);
+    let puvodni = mazani.and_then(|_| Povrch::z_definice(&def, 0.001).ok()).map(|p| hrany(&p));
+    let nativni = z.vazba.as_ref().map(|v| v.handle);
     let mut stav = Stav { def, povrch: None, z, guid: [0; 16] };
     for (guid, op) in &zm.nove {
         stav.guid = *guid;
@@ -227,7 +278,30 @@ pub fn prevezmi(doc: &CadDocument, z: &mut ZaznamPovrchu) -> Result<Prevzeti, St
             Err(duvod) => r.nejde.push(format!("{} – {duvod}", nazev(op))),
         }
     }
+    if let (Some(guid), Some(puvodni), Some(h)) = (mazani, puvodni, nativni) {
+        stav.guid = guid;
+        stav.srovnej_hrany(&puvodni, &crate::povrch_ocs::trojuhelniky(doc, h))?;
+    }
     Ok(r)
+}
+
+/// Vrchol podle polohy na milimetry – nativní povrch má souřadnice zaokrouhlené.
+type Uzel = (i64, i64);
+
+fn uzel(x: f64, y: f64) -> Uzel {
+    ((x * 1000.0).round() as i64, (y * 1000.0).round() as i64)
+}
+
+fn hrana_uzlu(a: Uzel, b: Uzel) -> (Uzel, Uzel) {
+    (a.min(b), a.max(b))
+}
+
+fn hrany(p: &Povrch) -> HashSet<(Uzel, Uzel)> {
+    let u = |i: usize| {
+        let (x, y, _) = p.globalni(i);
+        uzel(x, y)
+    };
+    p.trojuhelniky.iter().flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]).map(|(a, b)| hrana_uzlu(u(a), u(b))).collect()
 }
 
 /// Mají oba povrchy stejné trojúhelníky? Porovnává počet, plochy a výšky.
@@ -411,6 +485,11 @@ mod testy {
 
     /// Zvlněný terén 6 × 6 bodů, povrch Terénu a z něj propojený nativní povrch.
     fn propojeny() -> (Pamet, ZaznamPovrchu, Handle) {
+        propojeny_s(2.5)
+    }
+
+    /// `rozptyl` 0 = pravidelná mřížka (triangulace není jednoznačná).
+    fn propojeny_s(rozptyl: f64) -> (Pamet, ZaznamPovrchu, Handle) {
         c3d::set_surface_engine(&Vypocet);
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1032;
@@ -418,7 +497,7 @@ mod testy {
             .map(|i| {
                 let (a, b) = ((i / 6) as f64, (i % 6) as f64);
                 // rozházené, ať je triangulace jednoznačná
-                let (dx, dy) = ((i as f64 * 2.4).sin() * 2.5, (i as f64 * 1.7).cos() * 2.5);
+                let (dx, dy) = ((i as f64 * 2.4).sin() * rozptyl, (i as f64 * 1.7).cos() * rozptyl);
                 Bod { cislo: (i + 1).to_string(), x: X0 + a * 10.0 + dx, y: Y0 + b * 10.0 + dy, z: 300.0 + (a * 0.9).sin() * 3.0 + (b * 1.3).cos() * 2.0, popis: String::new() }
             })
             .collect();
@@ -561,12 +640,41 @@ mod testy {
     /// počítá odebrané body předem, OCS po jednom), ale musí se to poznat.
     #[test]
     fn nahodne_serie_uprav() {
+        serie_uprav(2.5);
+    }
+
+    /// Pravidelná mřížka: po smazání bodu se srovnají i úhlopříčky čtverců.
+    #[test]
+    fn nahodne_serie_uprav_v_mrizce() {
+        serie_uprav(0.0);
+    }
+
+    /// Hrana otočená v Terénu po vytvoření nativního povrchu při převzetí zůstane.
+    #[test]
+    fn vlastni_otoceni_v_terenu_zustane() {
+        let (mut v, _, h) = propojeny_s(0.0);
+        let s = otocitelna(&v);
+        let mut p = sit(&v);
+        let (a, b) = p.nejblizsi_hrana(s.x, s.y).unwrap().0;
+        let (ka, kb) = (p.globalni(a), p.globalni(b));
+        p.otoc_hranu(a, b).unwrap();
+        let mut z = zaznam(&v);
+        z.upravy.push(Uprava { e: Editace::OtocitHranu([ka.0, ka.1], [kb.0, kb.1]), zapnuto: true, ocs: None });
+        povrchy::prestav(&mut v, &mut z).unwrap();
+        let q = vrchol_ocs(&v, h, X0 + 40.0, Y0 + 40.0);
+        uprav_v_ocs(&mut v, h, TinOperation::DeleteVertex(Vector2::new(q.x, q.y)));
+        let _ = prevezmi_vse(&mut v);
+        let stara = hrana_uzlu(uzel(ka.0, ka.1), uzel(kb.0, kb.1));
+        assert!(!hrany(&sit(&v)).contains(&stara), "vlastní otočení se vrátilo");
+    }
+
+    fn serie_uprav(rozptyl: f64) {
         let mut nahoda = 12345u64;
         let mut r = move || {
             nahoda = nahoda.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             (nahoda >> 33) as f64 / (1u64 << 31) as f64
         };
-        let (zaklad, _, h) = propojeny();
+        let (zaklad, _, h) = propojeny_s(rozptyl);
         let (mut stejne, mut ruzne) = ([0; 4], Vec::new());
         for i in 0..80 {
             let mut v = Pamet { doc: zaklad.doc.clone(), zpravy: Vec::new(), kroky: 0 };
