@@ -11,6 +11,10 @@
 > [!TIP]
 > ### 🆕 What's new in 1.9.0 · 28 December 2026
 >
+> <img src="docs/img/platform-3d.png" width="100%" alt="A platform pulled into a hillside in the 3D viewer, with cut and fill volumes">
+>
+> *A platform dragged to its elevation: cut in orange, fill in green, volumes right away.*
+>
 > For Open CAD Studio 2026.53, like 1.8.0.
 >
 > - **Edit the surface in the viewer, in 3D and in 2D.** Turn on *Edit
@@ -39,6 +43,11 @@
 >   the surface could disappear. While the tool runs, Ctrl+Z takes back the
 >   last click.
 > - The Prospector and the viewer open in front of Open CAD Studio.
+>
+> <img src="docs/img/section-3d.png" width="49%" alt="Live section across a valley with points to drag">
+> <img src="docs/img/edit-2d.png" width="49%" alt="Surface edits in the 2D view from above">
+>
+> *Left: a live section across a valley. Right: the same edits in 2D, from above. Click a picture for full size.*
 
 > [!NOTE]
 > ### What's new in 1.8.0 · 28 December 2026

@@ -9,6 +9,10 @@ ve výkrese, upravitelné a vždy jedním krokem Zpět.
 > [!TIP]
 > ### 🆕 Novinky ve verzi 1.9.0 · 28. 12. 2026
 >
+> <img src="docs/img/platform-3d-cs.png" width="100%" alt="Plošina vytažená ve svahu v prohlížeči 3D, s výkopem a násypem">
+>
+> *Plošina vytažená do výšky: výkop oranžově, násyp zeleně, kubatury hned.*
+>
 > Pro Open CAD Studio 2026.53, stejně jako 1.8.0.
 >
 > - **Úpravy povrchu přímo v prohlížeči, ve 3D i ve 2D.** V prohlížeči 3D
@@ -36,6 +40,11 @@ ve výkrese, upravitelné a vždy jedním krokem Zpět.
 >   jedním nástrojem se teď zapíšou najednou a vrátí je jeden Ctrl+Z; dřív
 >   mohl povrch zmizet. Dokud nástroj běží, Ctrl+Z vrací poslední klik.
 > - Prospektor a prohlížeč se otevřou před oknem Open CAD Studia.
+>
+> <img src="docs/img/section-3d-cs.png" width="49%" alt="Živý řez přes údolí s body k tažení">
+> <img src="docs/img/edit-2d-cs.png" width="49%" alt="Úpravy povrchu ve 2D shora">
+>
+> *Vlevo živý řez přes údolí, vpravo stejné úpravy ve 2D shora. Klik na obrázek ho otevře v plné velikosti.*
 
 > [!NOTE]
 > ### Novinky ve verzi 1.8.0 · 28. 12. 2026
