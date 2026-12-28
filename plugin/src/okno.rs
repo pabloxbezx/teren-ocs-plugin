@@ -152,6 +152,10 @@ pub fn otevri() {
 /// Ukázka okna bez Open CAD Studia (examples/ukazka_okna.rs).
 #[cfg(feature = "ukazka")]
 pub fn spust_ukazku() {
+    // TEREN_UKAZKA_3D: rovnou prohlížeč 3D se zapnutými úpravami
+    if std::env::var_os("TEREN_UKAZKA_3D").is_some() {
+        *pozadavek_3d().lock().unwrap_or_else(|e| e.into_inner()) = Some(vec!["st".into()]);
+    }
     if let Err(e) = spust() {
         eprintln!("[teren] ukázka: {e}"); // i18n:ne
     }
@@ -638,6 +642,10 @@ impl eframe::App for Okno {
         if let Some(p) = pozadavek_3d().lock().unwrap_or_else(|e| e.into_inner()).take() {
             self.pohled.otevri(p);
             self.rezim = Rezim::Pohled3D;
+            #[cfg(feature = "ukazka")]
+            if std::env::var_os("TEREN_UKAZKA_3D").is_some() {
+                self.pohled.upravy.zap = true;
+            }
         }
         if POZADAVEK_PRUVODCE.swap(false, Ordering::SeqCst) {
             self.pruvodce = Some(pruvodce::Pruvodce::novy(&stav));

@@ -437,7 +437,8 @@ impl Okno {
         let cp0 = p.pitch.cos().max(0.2);
         let upravuji = p.upravy.zap && !stav.pracuji;
         if upravuji && resp.drag_started_by(PointerButton::Primary) {
-            if let Some(upravy3d::Cil::Vrchol(i)) = p.upravy.cil {
+            // táhnout jde jen předem vybraný bod, jinak levé tlačítko otáčí jako vždy
+            if let Some(upravy3d::Cil::Vrchol(i)) = p.upravy.cil.filter(|c| p.upravy.vybrany_index(site[0]).map(upravy3d::Cil::Vrchol) == Some(*c)) {
                 let z = site[0].vrcholy[i][2];
                 p.upravy.tah = Some(upravy3d::Tah { vrchol: i, z0: z, z });
             }
@@ -705,7 +706,8 @@ impl Okno {
                     match p.upravy.cil {
                         Some(upravy3d::Cil::Vrchol(i)) if i < pv.len() && (upravuji || p.upravy.tah.is_some()) => {
                             painter.circle_stroke(pv[i].0, 8.0, Stroke::new(2.5, MODRA));
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                            let vybrany = p.upravy.tah.is_some() || p.upravy.vybrany_index(s) == Some(i);
+                            ui.ctx().set_cursor_icon(if vybrany { egui::CursorIcon::ResizeVertical } else { egui::CursorIcon::PointingHand });
                         }
                         Some(upravy3d::Cil::Hrana(a, b)) if a.max(b) < pv.len() && upravuji && !tahne => {
                             let nove = upravy3d::po_otoceni(s, a, b);

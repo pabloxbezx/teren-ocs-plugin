@@ -212,6 +212,7 @@ impl Upravy3D {
                             self.vyska = Some(z);
                         }
                     });
+                    ui.label(RichText::new(tr("Napište výšku, nebo bod táhněte nahoru a dolů.", "Type the elevation or drag the point up and down.")).small().color(SEDA));
                     if self.vyska.is_some_and(|v| (v - ted).abs() > 0.0005) {
                         ui.horizontal(|ui| {
                             if ui.button(tr("Použít", "Apply")).clicked() {
@@ -224,7 +225,7 @@ impl Upravy3D {
                     }
                 }
                 None => {
-                    ui.label(RichText::new(tr("Bod táhněte nahoru nebo dolů, na hranu klikněte. Pohled otáčí prostřední tlačítko.", "Drag a point up or down, click an edge. The middle button orbits.")).small().color(SEDA));
+                    ui.label(RichText::new(tr("Kliknutím vyberte bod, nebo otočte hranu. Tažením otáčíte pohled jako vždy.", "Click to select a point or to swap an edge. Dragging orbits the view as usual.")).small().color(SEDA));
                 }
             }
             ui.add_space(4.0);
@@ -418,6 +419,13 @@ mod testy {
         let mut z = Zkouska::new();
         let (m, c) = z.hledej(|_, c| matches!(c, Cil::Vrchol(_)));
         let Cil::Vrchol(i) = c else { unreachable!() };
+        // výběr kliknutím, teprve pak jde bod táhnout
+        z.tlacitko(m, true);
+        z.tlacitko(m, false);
+        assert_eq!(z.okno.pohled.upravy.vybrany_index(&z.stav.site3d[0]), Some(i));
+        assert!(spravce::zaznam_akci::vyber().is_empty());
+        z.cas += 2.0;
+        assert_eq!(z.najed(m), Some(c));
         let yaw = z.okno.pohled.natoceni();
         z.tlacitko(m, true);
         for k in 1..=6 {
@@ -447,6 +455,20 @@ mod testy {
         let [Akce::UpravitPovrch(_, e)] = &akce[..] else { panic!("{akce:?}") };
         let s = &z.stav.site3d[0];
         assert_eq!(e[..], [Editace::OtocitHranu(xy(s, a), xy(s, b))]);
+    }
+
+    #[test]
+    fn tazeni_nevybraneho_bodu_otaci() {
+        let mut z = Zkouska::new();
+        let (m, _) = z.hledej(|_, c| matches!(c, Cil::Vrchol(_)));
+        let yaw = z.okno.pohled.natoceni();
+        z.tlacitko(m, true);
+        for k in 1..=6 {
+            z.snimek(vec![egui::Event::PointerMoved(m + egui::vec2(5.0 * k as f32, 0.0))]);
+        }
+        z.tlacitko(m + egui::vec2(30.0, 0.0), false);
+        assert!(spravce::zaznam_akci::vyber().is_empty());
+        assert_ne!(z.okno.pohled.natoceni(), yaw);
     }
 
     #[test]
