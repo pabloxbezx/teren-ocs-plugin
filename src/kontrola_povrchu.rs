@@ -147,8 +147,8 @@ fn body(p: &Povrch, prah: f64) -> Vec<Nalez> {
     }
     // body na spojnici záměrně tvoří zlom
     let na_spojnici: HashSet<usize> = p.povinne_hrany.iter().flat_map(|&(a, b)| [a, b]).collect();
-    // na okraji jsou sousedé jen z jedné strany a rovina se z nich jen odhaduje
-    let na_okraji: HashSet<usize> = sousede(p).into_iter().filter(|(_, t)| t.len() == 1).flat_map(|((a, b), _)| [a, b]).collect();
+    // u okraje jsou sousedé hlavně z jedné strany a rovina se z nich jen odhaduje
+    let na_okraji: HashSet<usize> = sousede(p).values().filter(|t| t.len() == 1).flat_map(|t| p.trojuhelniky[t[0]]).collect();
     let mut out = Vec::new();
     for (i, o) in okoli.iter().enumerate() {
         if p.vrcholy[i].bod.is_none() || na_spojnici.contains(&i) {
@@ -156,6 +156,11 @@ fn body(p: &Povrch, prah: f64) -> Vec<Nalez> {
         }
         let mut s: Vec<usize> = o.iter().copied().collect();
         s.sort_unstable();
+        // přes dlouhé trojúhelníky sousedí i body, které s místem nesouvisí
+        let mut d: Vec<f64> = s.iter().map(|&k| delka(p, (i, k))).collect();
+        d.sort_by(f64::total_cmp);
+        let mez = 2.5 * d.get(d.len() / 2).copied().unwrap_or(0.0);
+        s.retain(|&k| delka(p, (i, k)) <= mez);
         let sousedi: Vec<(f64, f64, f64)> = s.iter().map(|&k| (p.vrcholy[k].x, p.vrcholy[k].y, p.vrcholy[k].z)).collect();
         let v = &p.vrcholy[i];
         if let Some(z) = ocekavana_vyska((v.x, v.y, v.z), &sousedi, if na_okraji.contains(&i) { 3.0 * prah } else { prah }) {
@@ -439,6 +444,29 @@ mod testy {
         assert!(druh(&zkontroluj(&povrch(&d), &Default::default()), DruhNalezu::Bod).is_empty());
         d.body[okrajovy].z = z + 5.0;
         assert_eq!(druh(&zkontroluj(&povrch(&d), &Default::default()), DruhNalezu::Bod).len(), 1);
+    }
+
+    #[test]
+    fn clenity_teren_s_chybejicim_rohem_ma_jen_vlozenou_chybu() {
+        // kopce, údolí a neměřený roh; vadný je jediný bod
+        let f = |x: f64, y: f64| {
+            312.0 + 4.0 * (-((x - 45.0).powi(2) + (y - 70.0).powi(2)) / 700.0).exp() + 2.5 * (-((x - 95.0).powi(2) + (y - 35.0).powi(2)) / 500.0).exp()
+                - 1.6 * (-(x - 72.0).powi(2) / 90.0).exp()
+                + 0.01 * y
+        };
+        let mut d = Definice::default();
+        for i in 0..26 {
+            for j in 0..21 {
+                let (x, y) = (i as f64 * 5.0 + 1.3 * ((i * 7 + j * 3) as f64).sin(), j as f64 * 5.0 + 1.3 * ((i * 5 + j * 11) as f64).cos());
+                if !(x > 95.0 && y > 72.0) {
+                    d.body.push(bod(x, y, f(x, y) + if (i, j) == (15, 12) { 2.6 } else { 0.0 }));
+                }
+            }
+        }
+        let n = zkontroluj(&povrch(&d), &Default::default());
+        assert_eq!(druh(&n, DruhNalezu::Bod).len(), 1, "{:?}", druh(&n, DruhNalezu::Bod));
+        assert!(druh(&n, DruhNalezu::Bod)[0].velikost > 2.0);
+        assert!(druh(&n, DruhNalezu::Hrana).is_empty());
     }
 
     #[test]
