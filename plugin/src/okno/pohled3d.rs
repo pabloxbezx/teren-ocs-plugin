@@ -127,6 +127,13 @@ impl Pohled3D {
         (self.yaw, self.pitch)
     }
 
+    /// Záběr pro obrázky do README (úhly ve stupních).
+    #[cfg(feature = "ukazka")]
+    pub(super) fn zaber(&mut self, yaw: f32, pitch: f32, zoom: f32, pan: Vec2) {
+        (self.yaw, self.pitch, self.zoom, self.pan) = (yaw.to_radians(), pitch.to_radians(), zoom, pan);
+        (self.let_k, self.vrstevnice) = (None, true);
+    }
+
     /// Přepne mezi 2D (půdorys) a 3D; místo na obrazovce zůstane.
     pub(super) fn prepni_2d(&mut self, ploche: bool) {
         if self.ploche == ploche {

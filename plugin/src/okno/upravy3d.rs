@@ -336,10 +336,20 @@ impl Upravy3D {
     }
 
     #[cfg(feature = "ukazka")]
+    pub fn zavri_rez(&mut self) {
+        self.rez = None;
+    }
+
+    #[cfg(feature = "ukazka")]
     pub fn ukazkova_plosina(&mut self, s: &Sit3D, dz: f64) {
         self.nastav_nastroj(Nastroj::Plosina);
         let n = self.navrh();
-        n.body = [(40.0, 40.0), (70.0, 36.0), (74.0, 58.0), (44.0, 62.0)].iter().map(|b| [-742_440.0 + b.0, -1_041_340.0 + b.1]).collect();
+        let rohy = if crate::ukazka::krajina() {
+            [(108.0, 78.0), (158.0, 66.0), (166.0, 98.0), (116.0, 110.0)]
+        } else {
+            [(40.0, 40.0), (70.0, 36.0), (74.0, 58.0), (44.0, 62.0)]
+        };
+        n.body = rohy.iter().map(|b| [-742_440.0 + b.0, -1_041_340.0 + b.1]).collect();
         n.uzavri(s);
         n.z += dz;
         n.prepocti(s);

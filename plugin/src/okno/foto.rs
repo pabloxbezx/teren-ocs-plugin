@@ -58,7 +58,13 @@ impl Foto {
             ("37_zmeny_3d", Uzel::Vykres),
             ("35_zapsana_plosina_3d", Uzel::Vykres),
             ("38_upravy_2d_3d", Uzel::Vykres),
+            ("41_readme_plosina_3d", Uzel::Vykres),
+            ("43_readme_rez_3d", Uzel::Vykres),
+            ("44_readme_body_2d_3d", Uzel::Vykres),
         ];
+        // TEREN_FOTO_KROKY = jen snímky, jejichž jméno obsahuje některou z částí
+        let jen = std::env::var("TEREN_FOTO_KROKY").unwrap_or_default();
+        let kroky = kroky.into_iter().filter(|(n, _)| jen.is_empty() || jen.split(',').any(|c| n.contains(c))).collect::<Vec<_>>();
         let zalozka = |n: &str| if n.contains("popis") { 1 } else if n.contains("pouziti") { 2 } else { 0 };
         let kroky = kroky.into_iter().map(|(n, u)| (n, u, zalozka(n))).collect();
         Some(Self { kroky, i: 0, snimek: 0, ceka: false, slozka })
@@ -74,6 +80,10 @@ impl Okno {
         self.pohled.otevri(vec!["st".into()]);
         self.pohled.upravy.zap = true;
         self.pohled.prepni_2d(jmeno.contains("_2d"));
+        if jmeno.contains("readme") {
+            self.pohled.upravy.zavri_rez();
+            self.pohled.upravy.nastav_nastroj(super::upravy3d::Nastroj::Vyber);
+        }
         if jmeno.contains("rez") {
             if let Some(s) = crate::spravce::stav().site3d.first() {
                 self.pohled.upravy.ukazkovy_rez(s);
@@ -110,8 +120,12 @@ impl Okno {
         if self.foto.is_none() {
             match Foto::z_prostredi() {
                 Some(f) => {
-                    let w: f32 = std::env::var("TEREN_FOTO_SIRKA").ok().and_then(|s| s.parse().ok()).unwrap_or(1100.0);
-                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, 720.0)));
+                    let cislo = |n: &str, v: f32| std::env::var(n).ok().and_then(|s| s.parse().ok()).unwrap_or(v);
+                    // měřítko 2 = dvojnásobné rozlišení (obrázky do README)
+                    let m = cislo("TEREN_FOTO_MERITKO", 1.0);
+                    ctx.set_zoom_factor(m);
+                    let okno = egui::vec2(cislo("TEREN_FOTO_SIRKA", 1100.0), cislo("TEREN_FOTO_VYSKA", 720.0)) * m;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(okno));
                     self.foto = Some(f);
                 }
                 None => return,
@@ -164,6 +178,16 @@ impl Okno {
             return;
         }
         f.snimek += 1;
+        // záběr až po načtení sítě, jinak by ho přepsal výchozí pohled
+        if f.snimek == 5 {
+            let v = egui::Vec2::new;
+            match f.kroky[f.i].0.split('_').next() {
+                Some("41") => self.pohled.zaber(-28.0, 38.0, 1.75, v(-10.0, 10.0)),
+                Some("43") => self.pohled.zaber(-24.0, 40.0, 1.75, v(0.0, 5.0)),
+                Some("44") => self.pohled.zaber(0.0, 90.0, 1.42, v(-25.0, 0.0)),
+                _ => {}
+            }
+        }
         let snimku = if f.kroky[f.i].0.contains("pruvodce") || f.kroky[f.i].0.contains("ukazat") { 200 } else { 8 };
         if f.snimek >= snimku {
             f.ceka = true;

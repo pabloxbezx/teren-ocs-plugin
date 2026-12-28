@@ -69,7 +69,7 @@ fn data() -> StavSpravce {
     let povrchy = vec![
         PrehledPovrchu {
             id: "st".into(),
-            jmeno: "Stávající terén".into(), // i18n:ne
+            jmeno: crate::lang::tr("Stávající terén", "Existing ground").into(),
             aktivni: true,
             zastaraly: false,
             auto: true,
@@ -89,7 +89,7 @@ fn data() -> StavSpravce {
         },
         PrehledPovrchu {
             id: "np".into(),
-            jmeno: "Návrh – parkoviště".into(), // i18n:ne
+            jmeno: crate::lang::tr("Návrh – parkoviště", "Design – car park").into(),
             aktivni: false,
             zastaraly: true,
             auto: false,
@@ -115,7 +115,7 @@ fn data() -> StavSpravce {
                 .map(|&(i, dz)| PodezrelyBod { handle: body[i].handle, cislo: body[i].bod.cislo.clone(), x: body[i].bod.x, y: body[i].bod.y, z: body[i].bod.z, dz })
                 .collect(),
         ),
-        zprava: "Terén: povrch Stávající terén přepočítán (2 840 trojúhelníků)".into(), // i18n:ne
+        zprava: crate::lang::tr("Terén: povrch Stávající terén přepočítán", "Terén: surface Existing ground recalculated").into(),
         vykres: "C:\\Zakázky\\ukazka_parcela.dwg".into(), // i18n:ne
         slozka: "C:\\Zakázky".into(), // i18n:ne
         pripojeno: true,
@@ -170,6 +170,33 @@ pub fn spust() {
     crate::okno::spust_ukazku();
 }
 
+/// Větší krajina pro obrázky do README (proměnná TEREN_FOTO_KRAJINA).
+pub(crate) fn krajina() -> bool {
+    std::env::var_os("TEREN_FOTO_KRAJINA").is_some()
+}
+
+/// Údolí s potokem mezi dvěma kopci, 260 × 180 m, jeden vadný bod.
+fn definice_krajiny() -> teren::povrch::Definice {
+    let kopec = |x: f64, y: f64, a: f64, b: f64, r: f64| (-((x - a).powi(2) + (y - b).powi(2)) / r).exp();
+    let f = |x: f64, y: f64| {
+        let potok = 178.0 + 16.0 * (y / 30.0).sin() - 0.15 * y;
+        316.0 + 15.0 * kopec(x, y, 70.0, 120.0, 4200.0) + 9.0 * kopec(x, y, 235.0, 60.0, 2200.0) + 5.0 * kopec(x, y, 40.0, 25.0, 1500.0)
+            - 5.0 * (-(x - potok).powi(2) / 260.0).exp()
+            + 0.6 * (x / 17.0).sin() * (y / 13.0).cos()
+            + 0.02 * y
+    };
+    let mut body = Vec::new();
+    for i in 0..58u32 {
+        for j in 0..41u32 {
+            let (a, b) = ((i * 7 + j * 3) as f64, (i * 5 + j * 11) as f64);
+            let (x, y) = (i as f64 * 4.5 + 1.1 * a.sin(), j as f64 * 4.5 + 1.1 * b.cos());
+            let z = f(x, y) + if (i, j) == (47, 30) { 3.2 } else { 0.0 };
+            body.push(Bod { cislo: (body.len() + 1).to_string(), x: -742_440.0 + x, y: -1_041_340.0 + y, z: (z * 100.0).round() / 100.0, popis: "TER".into() });
+        }
+    }
+    teren::povrch::Definice { body, max_hrana: Some(11.0), ..Default::default() }
+}
+
 /// Vymyšlený terén prohlížeče 3D: kopec, údolí, vadný bod a chybějící roh.
 fn definice_3d() -> teren::povrch::Definice {
     let f = |x: f64, y: f64| {
@@ -197,7 +224,7 @@ pub(crate) fn akce(a: spravce::Akce) {
     use spravce::Akce;
     static DEF: std::sync::Mutex<Option<teren::povrch::Definice>> = std::sync::Mutex::new(None);
     let mut d = DEF.lock().unwrap_or_else(|e| e.into_inner());
-    let d = d.get_or_insert_with(definice_3d);
+    let d = d.get_or_insert_with(if krajina() { definice_krajiny } else { definice_3d });
     // zapsané plošiny (jméno = id) a povrchy zapnuté v prohlížeči
     static PLOSINY: std::sync::Mutex<Vec<spravce::NovaPlosina>> = std::sync::Mutex::new(Vec::new());
     static ZAPNUTE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -224,7 +251,7 @@ pub(crate) fn akce(a: spravce::Akce) {
     let Ok(p) = teren::povrch::Povrch::z_definice(d, 0.001) else { return };
     let upravy = d.editace.iter().map(|e| crate::povrchy::Uprava { e: e.clone(), zapnuto: true, ocs: None }).collect();
     let zmenene = teren::zmeny_bodu::zmenene_body(d, &p);
-    let sit = spravce::Sit3D { zmenene, ..spravce::sit_z_povrchu(p, "st", "Stávající terén", None, 0.5, 2.5) }; // i18n:ne
+    let sit = spravce::Sit3D { zmenene, ..spravce::sit_z_povrchu(p, "st", crate::lang::tr("Stávající terén", "Existing ground"), None, if krajina() { 1.0 } else { 0.5 }, if krajina() { 5.0 } else { 2.5 }) };
     // všechny sítě od stejného počátku, jako ve výkresu
     let pocatek = sit.pocatek;
     let mut site = vec![sit];

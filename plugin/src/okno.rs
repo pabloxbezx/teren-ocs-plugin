@@ -622,6 +622,14 @@ fn bod_odpovida(b: &BodVykresu, hledat: &str) -> bool {
 }
 
 impl eframe::App for Okno {
+    /// Při focení nesmí do obrázku zasáhnout skutečná myš (bubliny, zvýraznění).
+    #[cfg(feature = "ukazka")]
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, vstup: &mut egui::RawInput) {
+        if std::env::var_os("TEREN_FOTO").is_some() {
+            vstup.events.retain(|e| !matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_)));
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let stav = spravce::stav();
         // průběžně se dívat po změnách (stav mění jiné vlákno)
