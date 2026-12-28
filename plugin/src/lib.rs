@@ -454,7 +454,7 @@ fn spust_editaci(host: &mut dyn HostApi, druh: DruhEditace) {
         Ok(p) => p,
         Err(e) => return host.push_error(&trf!("Terén: {}", "Terén: {}", e)),
     };
-    host.push_info(&trf!("Terén: úpravy povrchu „{}“ – každý klik se hned projeví ve výkrese, Enter = konec.", "Terén: editing surface \"{}\" – each click applies immediately in the drawing, Enter = finish.", z.jmeno));
+    host.push_info(&trf!("Terén: úpravy povrchu „{}“ – náhled se mění hned, Enter úpravy zapíše do výkresu.", "Terén: editing surface \"{}\" – the preview updates at once, Enter saves the edits to the drawing.", z.jmeno));
     let interval = styly::styl_povrchu(&doc, &z.styl).interval.map_or(z.interval, |i| i.0);
     let mut e = interaktivni::EditacePovrchu::new(z, def, povrch, druh);
     e.interval = interval;

@@ -357,20 +357,12 @@ pub fn povrchy(doc: &CadDocument) -> Vec<ZaznamPovrchu> {
 const ZNACKA: &str = "UPRAVA";
 const PUVODNI: &str = "PUVODNI";
 
-/// XDATA značky úpravy povrchu (objekt na hladině úprav).
-pub fn xdata_upravy(id: &str, e: &Editace) -> ExtendedDataRecord {
-    let mut r = ExtendedDataRecord::new(APP_POVRCH);
-    r.add_value(XDataValue::String(ZNACKA.into()));
-    r.add_value(XDataValue::String(id.into()));
-    r.add_value(XDataValue::String(e.zapis()));
-    r
-}
-
 fn retezce(r: &ExtendedDataRecord) -> Vec<&str> {
     r.values.iter().filter_map(|v| if let XDataValue::String(s) = v { Some(s.as_str()) } else { None }).collect()
 }
 
-/// Úpravy povrchu uložené jako značky ve výkrese (dosud nepřevzaté do definice).
+/// Úpravy povrchu uložené jako značky ve výkrese (dosud nepřevzaté do
+/// definice) – zapisovaly je nástroje do verze 1.8.
 pub fn znacky_uprav(doc: &CadDocument, id: &str) -> Vec<(Handle, Editace)> {
     doc.model_space_entities()
         .filter_map(|e| {

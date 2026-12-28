@@ -453,8 +453,6 @@ pub struct NovyPovrch {
 pub enum Podminka {
     /// Až skončí příkaz a ve výkrese bude skupina (povrch z naklikaných bodů).
     Skupina(String),
-    /// Až budou ve výkrese značky úprav povrchu – i během příkazu (okamžité úpravy).
-    ZnackyPovrchu(String),
 }
 
 enum Udalost {
@@ -1060,14 +1058,10 @@ impl Pracovnik {
         let ted = Instant::now();
         let mut zbyle = Vec::new();
         for o in std::mem::take(&mut self.odlozene) {
-            let (limit, ceka_na_prikaz) = match o.podminka {
-                Podminka::Skupina(_) => (Duration::from_secs(120), true),
-                Podminka::ZnackyPovrchu(_) => (Duration::from_secs(15), false),
-            };
-            if ted.duration_since(o.od) > limit {
+            if ted.duration_since(o.od) > Duration::from_secs(120) {
                 continue;
             }
-            if ted.duration_since(o.od) < Duration::from_millis(80) || (ceka_na_prikaz && self.bezi(o.tab)) {
+            if ted.duration_since(o.od) < Duration::from_millis(80) || self.bezi(o.tab) {
                 zbyle.push(o);
                 continue;
             }
@@ -1078,29 +1072,10 @@ impl Pracovnik {
             };
             match &o.podminka {
                 Podminka::Skupina(id) if cogo::najdi_skupinu(&d, id).is_some() => self.akce(o.akce),
-                // úprava povrchu za běhu příkazu: rychlý přepočet z téhož snímku výkresu
-                Podminka::ZnackyPovrchu(id) if !povrchy::znacky_uprav(&d, id).is_empty() => {
-                    let id = id.clone();
-                    self.rychly_prepocet(&mut k, d, &id);
-                }
                 _ => zbyle.push(o),
             }
         }
         self.odlozene = zbyle;
-    }
-
-    /// Přepočet povrchu po úpravě (otočení, smazání hrany…) – co nejméně
-    /// požadavků na Open CAD Studio, aby se úprava projevila hned.
-    fn rychly_prepocet(&mut self, k: &mut PresKanal, doc: CadDocument, id: &str) {
-        let Some(mut z) = povrchy::povrchy(&doc).into_iter().find(|z| z.id == id) else { return };
-        k.zpet_samostatne(tr("Úprava povrchu", "Surface edit"));
-        match povrchy::prestav_s(k, &mut z, Some(doc)) {
-            Ok(_) => k.hotovo(),
-            Err(e) => k.chyba(&trf!("Terén: {}", "Terén: {}", e)),
-        }
-        if sdilene().okno_otevreno.load(Ordering::SeqCst) {
-            self.obnov(k);
-        }
     }
 
     /// Prospektor sleduje výběr: skočí na bod, povrch nebo položku definice.

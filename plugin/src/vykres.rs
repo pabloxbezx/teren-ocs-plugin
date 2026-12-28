@@ -440,11 +440,6 @@ impl PresKanal {
 }
 
 impl PresKanal {
-    /// Obyčejný krok Zpět bez skupiny – pro změny za běhu interaktivního
-    /// příkazu (skupina by se s krokem příkazu pobila).
-    pub fn zpet_samostatne(&mut self, n: &str) {
-        let _ = self.pozadavek(PluginRequest::PushUndo { label: n.into() });
-    }
     /// Číselná systémová proměnná Open CAD Studia (PDMODE…).
     pub fn promenna(&self, nazev: &str) -> Option<f64> {
         match self.pozadavek(PluginRequest::GetSystemVariable { name: nazev.into() }) {
@@ -504,6 +499,12 @@ impl Vykres for PresKanal {
         // z pracovního vlákna jde každý požadavek zvlášť – krok Zpět se drží
         // otevřený, dokud ho `konec_kroku` nezavře (jinak by import nebo
         // přepočet šel vracet po kouscích)
+        pockej_na_konec_prikazu();
+        // zpráva o konci příkazu přijde chvíli po něm
+        let t = std::time::Instant::now();
+        while BEZ_SKUPIN.load(std::sync::atomic::Ordering::SeqCst) && t.elapsed() < std::time::Duration::from_millis(1500) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         let r = if BEZ_SKUPIN.load(std::sync::atomic::Ordering::SeqCst) {
             PluginRequest::PushUndo { label: n.into() }
         } else {
