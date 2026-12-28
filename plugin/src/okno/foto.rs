@@ -57,6 +57,7 @@ impl Foto {
             ("36_pruvodce_3d", Uzel::Vykres),
             ("37_zmeny_3d", Uzel::Vykres),
             ("35_zapsana_plosina_3d", Uzel::Vykres),
+            ("38_upravy_2d_3d", Uzel::Vykres),
         ];
         let zalozka = |n: &str| if n.contains("popis") { 1 } else if n.contains("pouziti") { 2 } else { 0 };
         let kroky = kroky.into_iter().map(|(n, u)| (n, u, zalozka(n))).collect();
@@ -72,6 +73,7 @@ impl Okno {
         self.rezim = super::Rezim::Pohled3D;
         self.pohled.otevri(vec!["st".into()]);
         self.pohled.upravy.zap = true;
+        self.pohled.prepni_2d(jmeno.contains("_2d"));
         if jmeno.contains("rez") {
             if let Some(s) = crate::spravce::stav().site3d.first() {
                 self.pohled.upravy.ukazkovy_rez(s);

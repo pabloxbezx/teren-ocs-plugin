@@ -31,6 +31,12 @@ pub(super) struct Pohled3D {
     /// Střed (globálně) a rozměr zobrazených sítí z minulého snímku.
     ramec: Option<([f64; 3], f32)>,
     let_k: Option<Let>,
+    /// Pohled 2D: zamčený půdorys, tažení posouvá místo otáčení.
+    pub(super) ploche: bool,
+    /// Natočení 3D, ke kterému se vrátí přepnutí z 2D.
+    natoceni_3d: (f32, f32),
+    /// Natočení, na které se má pohled přepnout v příštím snímku.
+    prepnout: Option<(f32, f32)>,
     yaw: f32,
     pitch: f32,
     zoom: f32,
@@ -63,6 +69,9 @@ pub(super) struct Pohled3D {
 impl Default for Pohled3D {
     fn default() -> Self {
         Self {
+            ploche: false,
+            natoceni_3d: (-35f32.to_radians(), 40f32.to_radians()),
+            prepnout: None,
             yaw: -35f32.to_radians(),
             pitch: 40f32.to_radians(),
             zoom: 1.0,
@@ -109,11 +118,35 @@ impl Pohled3D {
     }
 
     #[cfg(test)]
+    pub(super) fn posunuti(&self) -> Vec2 {
+        self.pan
+    }
+
+    #[cfg(test)]
     pub(super) fn natoceni(&self) -> (f32, f32) {
         (self.yaw, self.pitch)
     }
 
+    /// Přepne mezi 2D (půdorys) a 3D; místo na obrazovce zůstane.
+    pub(super) fn prepni_2d(&mut self, ploche: bool) {
+        if self.ploche == ploche {
+            return;
+        }
+        self.ploche = ploche;
+        self.let_k = None;
+        if ploche {
+            self.natoceni_3d = (self.yaw, self.pitch);
+            self.prepnout = Some((0.0, 90f32.to_radians()));
+            // v půdorysu výšky ukážou jen vrstevnice
+            self.vrstevnice = true;
+        } else {
+            self.prepnout = Some(self.natoceni_3d);
+        }
+    }
+
     fn pohled_ze_strany(&mut self, yaw_stupne: f32) {
+        self.ploche = false;
+        self.prepnout = None;
         self.yaw = yaw_stupne.to_radians();
         self.pitch = 25f32.to_radians();
         self.zoom = 1.0;
@@ -121,6 +154,8 @@ impl Pohled3D {
     }
 
     fn vychozi(&mut self) {
+        self.ploche = false;
+        self.prepnout = None;
         self.yaw = -35f32.to_radians();
         self.pitch = 40f32.to_radians();
         self.zoom = 1.0;
@@ -258,9 +293,12 @@ impl Okno {
         egui::Panel::left("p3d_nastaveni").default_size(220.0).resizable(false).show(ui, |ui| {
             self.nastaveni_3d(ui, stav);
         });
+        self.pohled.upravy.ploche = self.pohled.ploche;
         if self.pohled.upravy.zap {
             if let Some(s) = stav.site3d.iter().find(|s| self.pohled.povrchy.contains(&s.id)) {
                 egui::Panel::right("p3d_upravy").default_size(250.0).resizable(true).show(ui, |ui| {
+                    // šířku určuje uživatel, ne obsah nástroje
+                    ui.set_min_width(ui.available_width());
                     self.pohled.upravy.panel(ui, stav, s);
                 });
             }
@@ -279,6 +317,17 @@ impl Okno {
 
     fn nastaveni_3d(&mut self, ui: &mut egui::Ui, stav: &StavSpravce) {
         let p = &mut self.pohled;
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            for (ploche, text, napoveda) in [
+                (true, "2D", tr("půdorys: tažením posouváte, úpravy fungují stejně jako ve 3D", "plan view: dragging pans, editing works the same as in 3D")),
+                (false, "3D", tr("prostorový pohled: tažením otáčíte", "3D view: dragging orbits")),
+            ] {
+                if ui.add(egui::Button::selectable(p.ploche == ploche, text).min_size(Vec2::new(44.0, 0.0))).on_hover_text(napoveda).clicked() {
+                    p.prepni_2d(ploche);
+                }
+            }
+        });
         ui.add_space(6.0);
         if ui
             .add(egui::Button::selectable(p.upravy.zap, tr("✏ Upravit povrch", "✏ Edit surface")))
@@ -483,6 +532,8 @@ impl Okno {
         });
         let prostredni = resp.dragged_by(PointerButton::Middle);
         let cp0 = p.pitch.cos().max(0.2);
+        // o kolik metrů zvedne tažení o jeden bod obrazovky (v půdorysu 1 cm)
+        let na_bod = if p.ploche { 0.01 } else { 1.0 / (zaklad * p.zoom * ex * cp0) };
         let upravuji = p.upravy.zap && !stav.pracuji;
         let nastroj = if p.upravy.zap { p.upravy.nastroj } else { upravy3d::Nastroj::Vyber };
         let vyber = nastroj == upravy3d::Nastroj::Vyber;
@@ -503,7 +554,7 @@ impl Okno {
             if let Some(t) = p.upravy.tah_plosiny {
                 if resp.dragged_by(PointerButton::Primary) {
                     if t == upravy3d::TahPlosiny::Vyska {
-                        let dz = resp.drag_delta().y / (zaklad * p.zoom * ex * cp0);
+                        let dz = resp.drag_delta().y * na_bod;
                         p.upravy.navrh().z -= dz as f64;
                     }
                 } else {
@@ -533,7 +584,7 @@ impl Okno {
         }
         if let Some(mut t) = p.upravy.tah.filter(|t| !t.v_rezu) {
             if resp.dragged_by(PointerButton::Primary) && t.vrchol < site[0].vrcholy.len() {
-                t.z -= resp.drag_delta().y / (zaklad * p.zoom * ex * cp0);
+                t.z -= resp.drag_delta().y * na_bod;
                 p.upravy.tah = Some(t);
             } else {
                 p.upravy.tah = None;
@@ -547,8 +598,9 @@ impl Okno {
                 }
             }
         }
-        let rotace = (prostredni && !mods.ctrl && !mods.shift) || (resp.dragged_by(PointerButton::Primary) && p.upravy.tah.is_none() && !kresli);
-        let posun = resp.dragged_by(PointerButton::Secondary) || (prostredni && mods.ctrl);
+        let pohyb = (prostredni && !mods.ctrl && !mods.shift) || (resp.dragged_by(PointerButton::Primary) && p.upravy.tah.is_none() && !kresli);
+        let rotace = pohyb && !p.ploche;
+        let posun = resp.dragged_by(PointerButton::Secondary) || (prostredni && mods.ctrl) || (pohyb && p.ploche);
         let zoom_tazenim = prostredni && mods.shift && !mods.ctrl;
         if resp.drag_started() {
             p.pivot = Some(p.pod_kurzorem.unwrap_or(stred_modelu));
@@ -563,6 +615,10 @@ impl Okno {
             let po = promitni(p.yaw, p.pitch, p.zoom, p.pan, pivot);
             p.pan += pred - po;
         };
+        if let Some((yaw, pitch)) = p.prepnout.take() {
+            let (dy, dp) = (yaw - p.yaw, pitch - p.pitch);
+            otoc(p, dy, dp, stred_modelu);
+        }
         let citlivost = std::f32::consts::PI / rect.width().min(rect.height()).max(200.0) * 1.3;
         if rotace {
             let d = resp.drag_delta();
@@ -597,7 +653,7 @@ impl Okno {
             }
             let krok = if mods.shift { 90f32 } else { 15f32 }.to_radians();
             let [vlevo, vpravo, nahoru, dolu, f, z, n1, n7] = klavesy;
-            if mods.ctrl {
+            if mods.ctrl || (p.ploche && !z) {
                 let d = 40.0;
                 if vlevo { p.pan.x -= d }
                 if vpravo { p.pan.x += d }

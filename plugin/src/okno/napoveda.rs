@@ -67,7 +67,7 @@ const TEMATA: &[Tema] = &[
         oddil: "Postupy",
         nazev: "Úprava trojúhelníků",
         text: &[
-            "Upravit povrch zvládne nejběžnější úpravy jedním nástrojem: klik na bod změní výšku, klik na hranu ji otočí. Nástroje Otočit hranu, Přidat hranu, Smazat hranu, Smazat trojúhelník, Přidat bod a Odebrat bod pracují s aktivním povrchem. Klikejte do výkresu, změna se projeví hned; Enter nebo Esc nástroj ukončí.",
+            "Upravit povrch zvládne nejběžnější úpravy jedním nástrojem: klik na bod změní výšku, klik na hranu ji otočí. Nástroje Otočit hranu, Přidat hranu, Smazat hranu, Smazat trojúhelník, Přidat bod a Odebrat bod pracují s aktivním povrchem. Klikejte do výkresu, náhled se mění hned a Ctrl+Z vrátí poslední klik; Enter nebo Esc úpravy zapíše najednou.",
             "Každá úprava se uloží k povrchu (strom › povrch › Úpravy trojúhelníků). Tam ji můžete ukázat, vypnout nebo smazat.",
             "Hranu, kterou drží spojnice, nejde otočit ani smazat. Bod, který je vrcholem spojnice, zůstane v povrchu, i když ho odeberete – nejdřív upravte spojnici.",
         ],
@@ -125,7 +125,7 @@ const TEMATA: &[Tema] = &[
         oddil: "Ovládání",
         nazev: "Úpravy ve 3D",
         text: &[
-            "Tlačítko Upravit povrch v prohlížeči 3D zapne úpravy. Levé tlačítko dál otáčí pohled; každá úprava je jeden krok zpět (Ctrl+Z).",
+            "Tlačítko Upravit povrch v prohlížeči zapne úpravy, stejně ve 2D i 3D. Tažení levým tlačítkem dál otáčí pohled, ve 2D ho posouvá; každá úprava je jeden krok zpět (Ctrl+Z).",
             "Body a hrany: klik vybere bod, potom ho táhněte nahoru a dolů nebo výšku napište. Klik na hranu ji otočí, zelená čára předem ukáže kam.",
             "Nakreslit hranu: přejeďte levým tlačítkem po hřbetu nebo příkopu. Čára se chytá bodů a trojúhelníky se podél ní srovnají.",
             "Řez: natáhněte čáru přes terén. V řezu dole jdou body táhnout, kolečko posouvá řez do strany.",

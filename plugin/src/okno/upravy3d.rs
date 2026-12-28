@@ -174,6 +174,8 @@ pub(super) struct Tah {
 
 #[derive(Default)]
 pub(super) struct Upravy3D {
+    /// Pohled je 2D (jen kvůli textům).
+    pub ploche: bool,
     pub zap: bool,
     pub cil: Option<Cil>,
     pub tah: Option<Tah>,
@@ -553,7 +555,11 @@ impl Upravy3D {
             return;
         }
         let Some(n) = &mut self.plosina else { return };
-        ui.label(RichText::new(tr("Plošinu chyťte a táhněte nahoru nebo dolů. Tažením vedle ní otáčíte pohled.", "Grab the platform and drag it up or down. Drag next to it to orbit.")).small().color(ZLUTA_TEXT));
+        ui.label(RichText::new(if self.ploche {
+            tr("Plošinu chyťte a táhněte nahoru nebo dolů. Tažením vedle ní posouváte pohled.", "Grab the platform and drag it up or down. Drag next to it to pan.")
+        } else {
+            tr("Plošinu chyťte a táhněte nahoru nebo dolů. Tažením vedle ní otáčíte pohled.", "Grab the platform and drag it up or down. Drag next to it to orbit.")
+        }).small().color(ZLUTA_TEXT));
         ui.add_space(4.0);
         let cislo = |ui: &mut egui::Ui, text: &str, v: &mut f64, pred: &str, za: &str, krok: f64, od: f64| {
             ui.horizontal(|ui| {
@@ -592,12 +598,12 @@ impl Upravy3D {
                     ui.label(format!("{} m²", cz(teren::plosina::plocha(&n.body), 0)));
                     ui.end_row();
                 });
-                if p.mimo_teren {
-                    ui.label(RichText::new(tr("Svah někde vychází mimo zaměřený terén a na jeho okraji končí.", "A slope runs beyond the surveyed terrain and stops at its edge.")).small().color(ORANZOVA));
-                }
                 ui.add_space(6.0);
                 if ui.add_enabled(!stav.pracuji, egui::Button::new(tr("Zapsat jako nový povrch", "Save as a new surface"))).on_hover_text(tr("zaměřený terén se nezmění", "the surveyed terrain stays unchanged")).clicked() {
                     zapsat = true;
+                }
+                if p.mimo_teren {
+                    ui.label(RichText::new(tr("Svah někde vychází mimo zaměřený terén a na jeho okraji končí.", "A slope runs beyond the surveyed terrain and stops at its edge.")).small().color(ORANZOVA));
                 }
             }
             Some(Err(e)) => {
@@ -901,7 +907,7 @@ impl Upravy3D {
         ui.label(&s.jmeno);
         ui.horizontal_wrapped(|ui| {
             for (n, text, napoveda) in [
-                (Nastroj::Vyber, tr("Body a hrany", "Points and edges"), tr("klik vybere bod nebo otočí hranu, tažení otáčí pohled", "click selects a point or swaps an edge, dragging orbits the view")),
+                (Nastroj::Vyber, tr("Body a hrany", "Points and edges"), tr("klik vybere bod nebo otočí hranu", "click selects a point or swaps an edge")),
                 (Nastroj::Hrana, tr("Nakreslit hranu", "Draw edge"), tr("přejeďte myší po hřbetu nebo příkopu, síť se podél čáry srovná", "drag along a ridge or ditch, the triangles follow the line")),
                 (Nastroj::Rez, tr("Řez", "Section"), tr("natáhněte čáru přes terén", "drag a line across the terrain")),
                 (Nastroj::Plosina, tr("Plošina a jáma", "Platform and pit"), tr("nakreslete obrys a vytáhněte ho do výšky, svahy se napojí na terén", "draw an outline and pull it up or down, the slopes meet the terrain")),
@@ -916,6 +922,8 @@ impl Upravy3D {
         }
         let pokyn = match self.nastroj {
             Nastroj::Vyber | Nastroj::Plosina | Nastroj::Pruvodce => "",
+            Nastroj::Hrana if self.ploche => tr("Stiskněte levé tlačítko a přejeďte přes body. Čára se jich chytá sama. Pohled posouvá prostřední tlačítko, Esc kreslení ukončí.", "Press the left button and drag across the points; the line snaps to them. The middle button pans, Esc ends drawing."),
+            Nastroj::Rez if self.ploche => tr("Levým tlačítkem natáhněte čáru přes terén, řez se ukáže dole. Pohled posouvá prostřední tlačítko.", "Drag a line across the terrain with the left button; the section appears below. The middle button pans."),
             Nastroj::Hrana => tr("Stiskněte levé tlačítko a přejeďte přes body. Čára se jich chytá sama. Pohled otáčí prostřední tlačítko, Esc kreslení ukončí.", "Press the left button and drag across the points; the line snaps to them. The middle button orbits, Esc ends drawing."),
             Nastroj::Rez => tr("Levým tlačítkem natáhněte čáru přes terén, řez se ukáže dole. Pohled otáčí prostřední tlačítko.", "Drag a line across the terrain with the left button; the section appears below. The middle button orbits."),
         };
@@ -964,7 +972,11 @@ impl Upravy3D {
                 }
                 None if self.nastroj != Nastroj::Vyber => {}
                 None => {
-                    ui.label(RichText::new(tr("Kliknutím vyberte bod, nebo otočte hranu. Tažením otáčíte pohled jako vždy.", "Click to select a point or to swap an edge. Dragging orbits the view as usual.")).small().color(SEDA));
+                    ui.label(RichText::new(if self.ploche {
+                        tr("Kliknutím vyberte bod, nebo otočte hranu. Tažením posouváte pohled.", "Click to select a point or to swap an edge. Dragging pans the view.")
+                    } else {
+                        tr("Kliknutím vyberte bod, nebo otočte hranu. Tažením otáčíte pohled jako vždy.", "Click to select a point or to swap an edge. Dragging orbits the view as usual.")
+                    }).small().color(SEDA));
                 }
             }
             ui.add_space(4.0);
@@ -1229,6 +1241,58 @@ mod testy {
         z.tlacitko(m + egui::vec2(30.0, 0.0), false);
         assert!(spravce::zaznam_akci::vyber().is_empty());
         assert_ne!(z.okno.pohled.natoceni(), yaw);
+    }
+
+    #[test]
+    fn ve_2d_se_pohled_neotaci_a_upravy_funguji() {
+        let mut z = Zkouska::new();
+        z.okno.pohled.prepni_2d(true);
+        z.snimek(vec![]);
+        let shora = (0.0, 90f32.to_radians());
+        assert_eq!(z.okno.pohled.natoceni(), shora);
+        // hrana se otočí kliknutím
+        let (m, c) = z.hledej(|s, c| matches!(c, Cil::Hrana(a, b) if po_otoceni(s, a, b).is_ok()));
+        let Cil::Hrana(a, b) = c else { unreachable!() };
+        z.tlacitko(m, true);
+        z.tlacitko(m, false);
+        let e = spravce::zaznam_akci::vyber();
+        let s = &z.stav.site3d[0];
+        assert!(matches!(&e[..], [Akce::UpravitPovrch(_, e)] if e[..] == [Editace::OtocitHranu(xy(s, a), xy(s, b))]));
+        // vybraný bod: bod obrazovky = 1 cm (prvních pár spolkne rozpoznání tažení)
+        z.cas += 2.0;
+        let (m, c) = z.hledej(|_, c| matches!(c, Cil::Vrchol(_)));
+        let Cil::Vrchol(i) = c else { unreachable!() };
+        z.tlacitko(m, true);
+        z.tlacitko(m, false);
+        z.cas += 2.0;
+        z.najed(m);
+        z.tlacitko(m, true);
+        for k in 1..=6 {
+            z.snimek(vec![egui::Event::PointerMoved(m - egui::vec2(0.0, 5.0 * k as f32))]);
+        }
+        z.tlacitko(m - egui::vec2(0.0, 30.0), false);
+        let akce = spravce::zaznam_akci::vyber();
+        let [Akce::UpravitPovrch(_, e)] = &akce[..] else { panic!("{akce:?}") };
+        let [Editace::VlozitBod(q)] = e[..] else { panic!("{e:?}") };
+        let dz = q[2] - z.stav.site3d[0].povrch.globalni(i).2;
+        assert!((0.2..=0.31).contains(&dz), "{dz}");
+        // tažení mimo vybraný bod posouvá, nic neotočí ani neupraví
+        z.okno.pohled.upravy.vybrany = None;
+        z.cas += 2.0;
+        let pred = z.okno.pohled.posunuti();
+        z.najed(m);
+        z.tlacitko(m, true);
+        for k in 1..=6 {
+            z.snimek(vec![egui::Event::PointerMoved(m + egui::vec2(8.0 * k as f32, 0.0))]);
+        }
+        z.tlacitko(m + egui::vec2(48.0, 0.0), false);
+        assert_eq!(z.okno.pohled.natoceni(), shora);
+        assert!((z.okno.pohled.posunuti() - pred).x > 20.0);
+        assert!(spravce::zaznam_akci::vyber().is_empty());
+        // zpět do 3D se vrátí původní natočení
+        z.okno.pohled.prepni_2d(false);
+        z.snimek(vec![]);
+        assert!((z.okno.pohled.natoceni().1 - 40f32.to_radians()).abs() < 1e-4);
     }
 
     #[test]
