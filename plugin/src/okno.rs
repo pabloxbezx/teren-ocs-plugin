@@ -35,6 +35,7 @@ mod nativni;
 mod pruvodce;
 mod pohled3d;
 mod strom;
+mod upravy3d;
 mod trasy;
 mod vyber;
 

@@ -174,7 +174,7 @@ pub struct PodkladyEditoru {
 }
 
 /// Síť povrchu pro prohlížeč 3D (souřadnice vůči společnému počátku).
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct Sit3D {
     pub id: String,
     pub jmeno: String,
@@ -191,12 +191,24 @@ pub struct Sit3D {
     pub vrstevnice: Vec<(bool, Vec<[f32; 3]>)>,
     pub z_min: f64,
     pub z_max: f64,
+    /// Povrch, ze kterého síť je (stejné indexy vrcholů) – pro úpravy ve 3D.
+    pub povrch: Arc<teren::povrch::Povrch>,
+    /// Nálezy kontroly povrchu.
+    pub nalezy: Vec<teren::kontrola_povrchu::Nalez>,
+    pub interval: f64,
 }
 
 /// Postaví síť povrchu pro prohlížeč 3D.
 fn sit3d(doc: &CadDocument, z: &ZaznamPovrchu, pocatek: Option<(f64, f64)>) -> Result<Sit3D, String> {
     let def = povrchy::definice(doc, z).definice;
     let p = teren::povrch::Povrch::z_definice(&def, 0.001).map_err(|e| e.to_string())?;
+    let st = styly::styl_povrchu(doc, &z.styl);
+    let (interval, hlavni) = st.interval.unwrap_or((z.interval, z.hlavni));
+    Ok(sit_z_povrchu(p, &z.id, &z.jmeno, pocatek, interval, hlavni))
+}
+
+/// Síť hotového povrchu i s nálezy kontroly.
+pub(crate) fn sit_z_povrchu(p: teren::povrch::Povrch, id: &str, jmeno: &str, pocatek: Option<(f64, f64)>, interval: f64, hlavni: f64) -> Sit3D {
     let o = pocatek.unwrap_or(p.pocatek);
     let mistni = |x: f64, y: f64, zz: f64| [(x - o.0) as f32, (y - o.1) as f32, zz as f32];
     let vrcholy: Vec<[f32; 3]> = (0..p.vrcholy.len())
@@ -220,8 +232,6 @@ fn sit3d(doc: &CadDocument, z: &ZaznamPovrchu, pocatek: Option<(f64, f64)>) -> R
         })
         .collect();
     let spojnice: Vec<Vec<[f32; 3]>> = p.povinne_hrany.iter().map(|&(a, b)| vec![vrcholy[a], vrcholy[b]]).collect();
-    let st = styly::styl_povrchu(doc, &z.styl);
-    let (interval, hlavni) = st.interval.unwrap_or((z.interval, z.hlavni));
     let vrstevnice = teren::vrstevnice::vrstevnice(&p, &teren::vrstevnice::NastaveniVrstevnic { interval, hlavni })
         .into_iter()
         .map(|c| {
@@ -233,9 +243,9 @@ fn sit3d(doc: &CadDocument, z: &ZaznamPovrchu, pocatek: Option<(f64, f64)>) -> R
         })
         .collect();
     let s = p.statistika();
-    Ok(Sit3D {
-        id: z.id.clone(),
-        jmeno: z.jmeno.clone(),
+    Sit3D {
+        id: id.to_string(),
+        jmeno: jmeno.to_string(),
         pocatek: o,
         vrcholy,
         troj,
@@ -245,7 +255,13 @@ fn sit3d(doc: &CadDocument, z: &ZaznamPovrchu, pocatek: Option<(f64, f64)>) -> R
         vrstevnice,
         z_min: s.z_min,
         z_max: s.z_max,
-    })
+        nalezy: teren::kontrola_povrchu::zkontroluj(
+            &p,
+            &teren::kontrola_povrchu::NastaveniKontroly { prah_bodu: nastaveni::akt().prah_kontroly, ..Default::default() },
+        ),
+        povrch: Arc::new(p),
+        interval,
+    }
 }
 
 /// Nastaví bloky všech povrchů jako „jen pro zobrazení“ (nebo zpět).
@@ -289,6 +305,10 @@ pub enum Akce {
     UpravaZapnout(String, usize, bool),
     UpravaSmazat(String, usize),
     UpravySmazat(String),
+    /// Přidat povrchu úpravy (jeden krok Zpět) – z prohlížeče 3D a kontroly povrchu.
+    UpravitPovrch(String, Vec<teren::povrch::Editace>),
+    /// Nechat jen prvních n úprav povrchu (vrácení úpravy v prohlížeči 3D).
+    UpravyZkratit(String, usize),
     /// Skupina bodů v povrchu: `None` = odebrat, `Some(zapnuto)` = přidat / zapnout / vypnout.
     SkupinaVPovrchu(String, String, Option<bool>),
     /// Přidat objekty vybrané ve výkrese do definice povrchu.
@@ -486,7 +506,7 @@ pub fn nastav_okno_otevreno(o: bool) {
     sdilene().okno_otevreno.store(o, Ordering::SeqCst);
 }
 
-fn uprav_stav(f: impl FnOnce(&mut StavSpravce)) {
+pub(crate) fn uprav_stav(f: impl FnOnce(&mut StavSpravce)) {
     {
         let mut s = zamek(&sdilene().stav);
         f(&mut s);
@@ -715,12 +735,35 @@ pub fn ukaz_dialog(def: ocs_plugin_api::dialog::DialogDef) {
 }
 
 pub fn posli(a: Akce) {
+    #[cfg(test)]
+    if zaznam_akci::zapis(&a) {
+        return;
+    }
     if UKAZKA.load(Ordering::SeqCst) {
+        #[cfg(feature = "ukazka")]
+        crate::ukazka::akce(a);
         return;
     }
     spust_vlakno();
     if let Some(tx) = zamek(&sdilene().tx).as_ref() {
         let _ = tx.send(Udalost::Akce(a));
+    }
+}
+
+/// Testy oken: akce se jen zapíší, vlákno správce se nespustí.
+#[cfg(test)]
+pub(crate) mod zaznam_akci {
+    use super::Akce;
+    use std::cell::RefCell;
+    thread_local!(static ZAZNAM: RefCell<Option<Vec<Akce>>> = const { RefCell::new(None) });
+    pub fn zapni() {
+        ZAZNAM.with(|z| *z.borrow_mut() = Some(Vec::new()));
+    }
+    pub fn vyber() -> Vec<Akce> {
+        ZAZNAM.with(|z| z.borrow_mut().as_mut().map(std::mem::take).unwrap_or_default())
+    }
+    pub(super) fn zapis(a: &Akce) -> bool {
+        ZAZNAM.with(|z| z.borrow_mut().as_mut().map(|v| v.push(a.clone())).is_some())
     }
 }
 
@@ -1608,6 +1651,18 @@ impl Pracovnik {
                 }
                 z.upravy.remove(i);
                 Self::prestav(k, &mut z, tr("Smazat úpravu povrchu", "Delete surface edit"))
+            }
+            Akce::UpravitPovrch(id, e) => {
+                let (mut z, doc) = Self::zaznam(k, &id)?;
+                Self::prevezmi_znacky(k, &doc, &mut z);
+                z.upravy.extend(e.into_iter().map(|e| Uprava { e, zapnuto: true, ocs: None }));
+                Self::prestav(k, &mut z, tr("Upravit povrch", "Edit surface"))
+            }
+            Akce::UpravyZkratit(id, n) => {
+                let (mut z, doc) = Self::zaznam(k, &id)?;
+                Self::prevezmi_znacky(k, &doc, &mut z);
+                z.upravy.truncate(n);
+                Self::prestav(k, &mut z, tr("Vrátit úpravu povrchu", "Undo surface edit"))
             }
             Akce::UpravySmazat(id) => {
                 let (mut z, doc) = Self::zaznam(k, &id)?;
@@ -2545,6 +2600,8 @@ fn nazev_kroku(a: &Akce) -> &'static str {
         Akce::PrevzitUpravy(_) => tr("Terén: převzetí úprav z OCS", "Terén: taking over OCS edits"),
         Akce::Smazat(_) => tr("Terén: smazání povrchu", "Terén: surface deletion"),
         Akce::Nastav(..) => tr("Terén: vlastnosti povrchu", "Terén: surface properties"),
+        Akce::UpravitPovrch(..) => tr("Terén: úprava povrchu", "Terén: surface edit"),
+        Akce::UpravyZkratit(..) => tr("Terén: vrácení úpravy povrchu", "Terén: undo surface edit"),
         Akce::BodUpravit(..) => tr("Terén: úprava bodu", "Terén: point edit"),
         Akce::BodySmazat(_) => tr("Terén: smazání bodů", "Terén: point deletion"),
         Akce::BodyPrecislovat(..) => tr("Terén: přečíslování bodů", "Terén: point renumbering"),

@@ -169,3 +169,48 @@ pub fn spust() {
     spravce::ukazka(data());
     crate::okno::spust_ukazku();
 }
+
+/// Vymyšlený terén prohlížeče 3D: kopec, údolí, vadný bod a chybějící roh.
+fn definice_3d() -> teren::povrch::Definice {
+    let f = |x: f64, y: f64| {
+        312.0 + 4.0 * (-((x - 45.0).powi(2) + (y - 70.0).powi(2)) / 700.0).exp() + 2.5 * (-((x - 95.0).powi(2) + (y - 35.0).powi(2)) / 500.0).exp()
+            - 1.6 * (-(x - 72.0).powi(2) / 90.0).exp()
+            + 0.01 * y
+    };
+    let mut body = Vec::new();
+    for i in 0..26u32 {
+        for j in 0..21u32 {
+            let (a, b) = ((i * 7 + j * 3) as f64, (i * 5 + j * 11) as f64);
+            let (x, y) = (i as f64 * 5.0 + 1.3 * a.sin(), j as f64 * 5.0 + 1.3 * b.cos());
+            if x > 95.0 && y > 72.0 {
+                continue;
+            }
+            let z = f(x, y) + if (i, j) == (15, 12) { 2.6 } else { 0.0 };
+            body.push(Bod { cislo: (body.len() + 1).to_string(), x: -742_440.0 + x, y: -1_041_340.0 + y, z: (z * 100.0).round() / 100.0, popis: "TER".into() });
+        }
+    }
+    teren::povrch::Definice { body, ..Default::default() }
+}
+
+/// Akce v ukázce: počítají se jen úpravy povrchu v prohlížeči 3D.
+pub(crate) fn akce(a: spravce::Akce) {
+    use spravce::Akce;
+    static DEF: std::sync::Mutex<Option<teren::povrch::Definice>> = std::sync::Mutex::new(None);
+    let mut d = DEF.lock().unwrap_or_else(|e| e.into_inner());
+    let d = d.get_or_insert_with(definice_3d);
+    match a {
+        Akce::Nacti3D(_) => {}
+        Akce::UpravitPovrch(_, e) => d.editace.extend(e),
+        Akce::UpravyZkratit(_, n) => d.editace.truncate(n),
+        _ => return,
+    }
+    let Ok(p) = teren::povrch::Povrch::z_definice(d, 0.001) else { return };
+    let upravy = d.editace.iter().map(|e| crate::povrchy::Uprava { e: e.clone(), zapnuto: true, ocs: None }).collect();
+    let sit = spravce::sit_z_povrchu(p, "st", "Stávající terén", None, 0.5, 2.5); // i18n:ne
+    spravce::uprav_stav(|s| {
+        s.site3d = std::sync::Arc::new(vec![sit]);
+        if let Some(p) = s.povrchy.iter_mut().find(|p| p.id == "st") {
+            p.upravy = upravy;
+        }
+    });
+}

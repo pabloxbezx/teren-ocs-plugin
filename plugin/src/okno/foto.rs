@@ -49,6 +49,8 @@ impl Foto {
             ("27_editor_zoom", Uzel::StylProfilu("KANALIZACE".into())),
             ("23_styly_tras", Uzel::StylyTras),
             ("24_styl_trasy", Uzel::StylTrasy("SITUACE_500".into())),
+            ("30_upravy_3d", Uzel::Vykres),
+            ("31_upravy_3d_ukazat", Uzel::Vykres),
         ];
         let zalozka = |n: &str| if n.contains("popis") { 1 } else if n.contains("pouziti") { 2 } else { 0 };
         let kroky = kroky.into_iter().map(|(n, u)| (n, u, zalozka(n))).collect();
@@ -57,6 +59,21 @@ impl Foto {
 }
 
 impl Okno {
+    fn ukazka_3d(&mut self, jmeno: &str) {
+        if !jmeno.contains("_3d") {
+            return;
+        }
+        self.rezim = super::Rezim::Pohled3D;
+        self.pohled.otevri(vec!["st".into()]);
+        self.pohled.upravy.zap = true;
+        if jmeno.ends_with("ukazat") {
+            let stav = crate::spravce::stav();
+            if let Some((s, n)) = stav.site3d.first().and_then(|s| Some((s, s.nalezy.first()?))) {
+                self.pohled.upravy.ukazat = Some(super::upravy3d::mistni(s, n));
+            }
+        }
+    }
+
     pub(super) fn foto_krok(&mut self, ctx: &egui::Context) {
         if self.foto.is_none() {
             match Foto::z_prostredi() {
@@ -96,6 +113,7 @@ impl Okno {
             f.snimek = 1;
             let jmeno = f.kroky[f.i].0;
             self.vyber_uzel(u);
+            self.ukazka_3d(jmeno);
             self.zalozka_stylu = zal;
             if let Some(krok) = jmeno.strip_prefix("2").and_then(|j| j.split_once("_editor")).map(|x| x.0) {
                 let stav = crate::spravce::stav();

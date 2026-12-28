@@ -41,6 +41,8 @@ pub(super) struct Pohled3D {
     foto: bool,
     foto_vyrez: Option<egui::Rect>,
     pub(super) zprava: String,
+    /// Úpravy povrchu a nálezy kontroly.
+    pub(super) upravy: upravy3d::Upravy3D,
 }
 
 impl Default for Pohled3D {
@@ -65,6 +67,7 @@ impl Default for Pohled3D {
             foto: false,
             foto_vyrez: None,
             zprava: String::new(),
+            upravy: Default::default(),
         }
     }
 }
@@ -80,6 +83,11 @@ impl Pohled3D {
     fn nacti(&mut self) {
         self.nacteno = self.povrchy.clone();
         spravce::posli(Akce::Nacti3D(self.povrchy.clone()));
+    }
+
+    #[cfg(test)]
+    pub(super) fn natoceni(&self) -> (f32, f32) {
+        (self.yaw, self.pitch)
     }
 
     fn pohled_ze_strany(&mut self, yaw_stupne: f32) {
@@ -219,6 +227,13 @@ impl Okno {
         egui::Panel::left("p3d_nastaveni").default_size(220.0).resizable(false).show(ui, |ui| {
             self.nastaveni_3d(ui, stav);
         });
+        if self.pohled.upravy.zap {
+            if let Some(s) = stav.site3d.iter().find(|s| self.pohled.povrchy.contains(&s.id)) {
+                egui::Panel::right("p3d_upravy").default_size(250.0).resizable(true).show(ui, |ui| {
+                    self.pohled.upravy.panel(ui, stav, s);
+                });
+            }
+        }
         egui::CentralPanel::default_margins().show(ui, |ui| {
             self.kresli_3d(ui, stav);
         });
@@ -226,6 +241,16 @@ impl Okno {
 
     fn nastaveni_3d(&mut self, ui: &mut egui::Ui, stav: &StavSpravce) {
         let p = &mut self.pohled;
+        ui.add_space(6.0);
+        if ui
+            .add(egui::Button::selectable(p.upravy.zap, tr("✏ Upravit povrch", "✏ Edit surface")))
+            .on_hover_text(tr("tažením bodu změnit výšku, kliknutím otočit hranu, opravit nálezy kontroly", "drag a point to change its elevation, click to swap an edge, fix check findings"))
+            .clicked()
+        {
+            p.upravy.zap = !p.upravy.zap;
+            p.upravy.cil = None;
+            p.upravy.tah = None;
+        }
         ui.add_space(6.0);
         ui.label(RichText::new(tr("POVRCHY", "SURFACES")).small().strong().color(SEDA));
         let mut zmena = false;
@@ -332,7 +357,7 @@ impl Okno {
         );
     }
 
-    fn kresli_3d(&mut self, ui: &mut egui::Ui, stav: &StavSpravce) {
+    pub(super) fn kresli_3d(&mut self, ui: &mut egui::Ui, stav: &StavSpravce) {
         let site: Vec<&Sit3D> = stav.site3d.iter().filter(|s| self.pohled.povrchy.contains(&s.id)).collect();
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
@@ -409,7 +434,31 @@ impl Okno {
             )
         });
         let prostredni = resp.dragged_by(PointerButton::Middle);
-        let rotace = (prostredni && !mods.ctrl && !mods.shift) || resp.dragged_by(PointerButton::Primary);
+        let cp0 = p.pitch.cos().max(0.2);
+        let upravuji = p.upravy.zap && !stav.pracuji;
+        if upravuji && resp.drag_started_by(PointerButton::Primary) {
+            if let Some(upravy3d::Cil::Vrchol(i)) = p.upravy.cil {
+                let z = site[0].vrcholy[i][2];
+                p.upravy.tah = Some(upravy3d::Tah { vrchol: i, z0: z, z });
+            }
+        }
+        if let Some(mut t) = p.upravy.tah {
+            if resp.dragged_by(PointerButton::Primary) && t.vrchol < site[0].vrcholy.len() {
+                t.z -= resp.drag_delta().y / (zaklad * p.zoom * ex * cp0);
+                p.upravy.tah = Some(t);
+            } else {
+                p.upravy.tah = None;
+                if resp.drag_stopped_by(PointerButton::Primary) && t.vrchol < site[0].vrcholy.len() {
+                    p.upravy.vybrany = Some({
+                        let g = site[0].povrch.globalni(t.vrchol);
+                        [g.0, g.1]
+                    });
+                    // tažením po centimetrech, přesně se výška píše číslem
+                    p.upravy.nastav_vysku(stav, site[0], t.vrchol, (t.z as f64 * 100.0).round() / 100.0);
+                }
+            }
+        }
+        let rotace = (prostredni && !mods.ctrl && !mods.shift) || (resp.dragged_by(PointerButton::Primary) && p.upravy.tah.is_none());
         let posun = resp.dragged_by(PointerButton::Secondary) || (prostredni && mods.ctrl);
         let zoom_tazenim = prostredni && mods.shift && !mods.ctrl;
         if resp.drag_started() {
@@ -493,6 +542,11 @@ impl Okno {
             p.pan = Vec2::ZERO;
         }
 
+        if let Some(q) = p.upravy.ukazat.take() {
+            p.zoom = p.zoom.max(rozmer / 60.0).clamp(1.0, 60.0);
+            p.pan = Vec2::ZERO;
+            p.pan = rect.center() - promitni(p.yaw, p.pitch, p.zoom, Vec2::ZERO, q);
+        }
         let (sy, cyw) = p.yaw.sin_cos();
         let (sp, cp) = p.pitch.sin_cos();
         let stred = rect.center() + p.pan;
@@ -521,7 +575,15 @@ impl Okno {
         let mys = resp.hover_pos();
         for (poradi, s) in site.iter().enumerate() {
             let alfa = if poradi == 0 { 255 } else { 150 };
-            let pv: Vec<(Pos2, f32)> = s.vrcholy.iter().map(|v| proj(*v)).collect();
+            // tažený bod (a bod, jehož výška se právě zapisuje) se kreslí v nové výšce
+            let mut vrcholy = std::borrow::Cow::Borrowed(&s.vrcholy);
+            let posun_vrcholu = if poradi == 0 { p.upravy.posun(s) } else { None };
+            if let Some((i, z)) = posun_vrcholu {
+                if let Some(v) = vrcholy.to_mut().get_mut(i) {
+                    v[2] = z;
+                }
+            }
+            let pv: Vec<(Pos2, f32)> = vrcholy.iter().map(|v| proj(*v)).collect();
             let mut tri: Vec<(f32, usize)> =
                 s.troj.iter().enumerate().map(|(i, t)| ((pv[t[0] as usize].1 + pv[t[1] as usize].1 + pv[t[2] as usize].1) / 3.0, i)).collect();
             tri.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -530,7 +592,7 @@ impl Okno {
             let hrana_barva = Color32::from_rgba_unmultiplied(hr, hg, hb, 110);
             for &(_, i) in &tri {
                 let t = s.troj[i];
-                let [a, b, c] = t.map(|k| s.vrcholy[k as usize]);
+                let [a, b, c] = t.map(|k| vrcholy[k as usize]);
                 // normála (s převýšením pro stínování, bez něj pro sklon)
                 let u = [b[0] - a[0], b[1] - a[1], (b[2] - a[2]) * ex];
                 let w = [c[0] - a[0], c[1] - a[1], (c[2] - a[2]) * ex];
@@ -583,7 +645,7 @@ impl Okno {
                         let l2 = ((c.y - a.y) * (mp.x - c.x) + (a.x - c.x) * (mp.y - c.y)) / d;
                         let l3 = 1.0 - l1 - l2;
                         if l1 >= 0.0 && l2 >= 0.0 && l3 >= 0.0 {
-                            let [va, vb, vc] = t.map(|k| s.vrcholy[k as usize]);
+                            let [va, vb, vc] = t.map(|k| vrcholy[k as usize]);
                             let q = |k: usize| (va[k] * l1 + vb[k] * l2 + vc[k] * l3) as f64;
                             najeto = Some([q(0) + s.pocatek.0, q(1) + s.pocatek.1, q(2)]);
                             mistni = Some([q(0) as f32, q(1) as f32, q(2) as f32]);
@@ -619,6 +681,63 @@ impl Okno {
                         painter.circle_filled(pv[i as usize].0, 2.0, rgb(3));
                     }
                 }
+                if p.upravy.zap {
+                    const NOVA: Color32 = Color32::from_rgb(93, 202, 165);
+                    for n in p.upravy.nalezy(s).into_iter().take(300) {
+                        painter.circle_stroke(proj(upravy3d::mistni(s, n)).0, 11.0, Stroke::new(2.0, ORANZOVA));
+                    }
+                    if let Some(i) = p.upravy.vybrany_index(s) {
+                        painter.circle_filled(pv[i].0, 4.5, MODRA);
+                    }
+                    if !ui.input(|i| i.pointer.any_down()) {
+                        p.upravy.cil = mys.filter(|_| upravuji).and_then(|m| upravy3d::najdi_cil(&pv, &s.troj, m));
+                    }
+                    let nahled = |t: [[f32; 3]; 3]| {
+                        for u in upravy3d::vrstevnice_v(t, s.interval as f32) {
+                            painter.line_segment(u.map(|v| proj(v).0), Stroke::new(1.6, NOVA));
+                        }
+                    };
+                    if let Some((i, _)) = posun_vrcholu {
+                        for t in s.troj.iter().filter(|t| t.contains(&(i as u32))) {
+                            nahled(t.map(|k| vrcholy[k as usize]));
+                        }
+                    }
+                    match p.upravy.cil {
+                        Some(upravy3d::Cil::Vrchol(i)) if i < pv.len() && (upravuji || p.upravy.tah.is_some()) => {
+                            painter.circle_stroke(pv[i].0, 8.0, Stroke::new(2.5, MODRA));
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                        }
+                        Some(upravy3d::Cil::Hrana(a, b)) if a.max(b) < pv.len() && upravuji && !tahne => {
+                            let nove = upravy3d::po_otoceni(s, a, b);
+                            painter.line_segment([pv[a].0, pv[b].0], Stroke::new(3.0, if nove.is_ok() { MODRA } else { CERVENA }));
+                            if let Ok(nove) = nove {
+                                let konce: Vec<Pos2> = nove.iter().flatten().filter(|&&k| k != a && k != b).map(|&k| pv[k].0).collect();
+                                if let (Some(q1), Some(q2)) = (konce.first(), konce.iter().find(|q| **q != konce[0])) {
+                                    painter.add(egui::Shape::dashed_line(&[*q1, *q2], Stroke::new(3.0, NOVA), 7.0, 4.0));
+                                }
+                                for t in nove {
+                                    nahled(t.map(|k| vrcholy[k]));
+                                }
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                        }
+                        _ => {}
+                    }
+                    if let Some(t) = p.upravy.tah.filter(|t| t.vrchol < pv.len()) {
+                        let q = pv[t.vrchol].0;
+                        painter.line_segment([proj(s.vrcholy[t.vrchol]).0, q], Stroke::new(1.5, MODRA));
+                        let d = (t.z - t.z0) as f64;
+                        let text = format!("Z {} m ({}{})", super::cz(t.z as f64, 2), if d < 0.0 { "" } else { "+" }, super::cz(d, 2));
+                        let g = painter.layout_no_wrap(text, FontId::proportional(13.0), Color32::WHITE);
+                        let r = egui::Rect::from_min_size(q + Vec2::new(14.0, -26.0), g.size() + Vec2::splat(8.0));
+                        painter.rect_filled(r, 4.0, Color32::from_rgba_unmultiplied(20, 20, 20, 225));
+                        painter.galley(r.min + Vec2::splat(4.0), g, Color32::WHITE);
+                    }
+                    let u_kompasu = mys.is_some_and(|m| m.distance(rect.left_bottom() + Vec2::new(44.0, -44.0)) < 42.0);
+                    if upravuji && resp.clicked() && !u_kompasu {
+                        p.upravy.klik(stav, s);
+                    }
+                }
             }
         }
 
@@ -630,7 +749,7 @@ impl Okno {
             let r = egui::Rect::from_min_size(m + Vec2::new(14.0, 10.0), g.size() + Vec2::splat(10.0));
             painter.rect_filled(r, 4.0, Color32::from_rgba_unmultiplied(20, 20, 20, 225));
             painter.galley(r.min + Vec2::splat(5.0), g, Color32::WHITE);
-            if resp.double_clicked() {
+            if resp.double_clicked() && (!p.upravy.zap || mods.ctrl) {
                 if mods.ctrl {
                     spravce::posli(Akce::Ukazat([x, y], 15.0, Vec::new()));
                 } else {
@@ -643,7 +762,7 @@ impl Okno {
             p.pod_kurzorem = mistni;
         }
         // bod otáčení
-        if let (Some(pv), true) = (p.pivot, tahne && !posun) {
+        if let (Some(pv), true) = (p.pivot, tahne && !posun && p.upravy.tah.is_none()) {
             let q = proj(pv).0;
             painter.circle_stroke(q, 5.0, Stroke::new(1.5, Color32::from_rgb(255, 210, 80)));
             painter.line_segment([q - Vec2::new(9.0, 0.0), q + Vec2::new(9.0, 0.0)], Stroke::new(1.2, Color32::from_rgb(255, 210, 80)));
