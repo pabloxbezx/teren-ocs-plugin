@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use egui::{Pos2, Stroke};
 use teren::kontrola_povrchu::{DruhNalezu, Nalez};
 use teren::plosina::{Plosina, Svahy};
+use teren::zmeny_bodu::ZmenenyBod;
 use teren::povrch::{Editace, Povrch};
 use teren::trf;
 
@@ -345,6 +346,43 @@ impl Upravy3D {
     pub fn navrh(&mut self) -> &mut NavrhPlosiny {
         let svahy = self.svahy;
         self.plosina.get_or_insert_with(|| NavrhPlosiny::novy(svahy))
+    }
+
+    /// Vrátí body na zaměřenou výšku (jedna úprava, jeden krok zpět).
+    fn vrat_zamereni(&mut self, stav: &StavSpravce, s: &Sit3D, body: &[&ZmenenyBod]) {
+        self.vyska = None;
+        self.zprava = if body.len() == 1 { tr("Bod má zase zaměřenou výšku", "The point is back at its surveyed elevation").into() } else { trf!("Vráceno bodů: {}", "Points restored: {}", body.len()) };
+        self.posli(stav, s, body.iter().map(|b| b.vraceni()).collect());
+    }
+
+    /// Seznam zaměřených bodů, které se liší od zaměření.
+    fn panel_zmen(&mut self, ui: &mut egui::Ui, stav: &StavSpravce, s: &Sit3D) {
+        if s.zmenene.is_empty() {
+            return;
+        }
+        ui.add_space(10.0);
+        ui.label(RichText::new(tr("ZMĚNĚNÉ ZAMĚŘENÍ", "CHANGED SURVEY")).small().strong().color(SEDA));
+        ui.label(RichText::new(trf!("body jinak, než se zaměřily: {}", "points that differ from the survey: {}", s.zmenene.len())).color(BARVA_ZMENY));
+        egui::ScrollArea::vertical().id_salt("p3d_zmeny").max_height(130.0).auto_shrink([false, true]).show(ui, |ui| {
+            for b in s.zmenene.iter().take(200) {
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(!stav.pracuji, egui::Button::new(tr("Vrátit", "Restore")).small()).clicked() {
+                        self.vrat_zamereni(stav, s, &[b]);
+                    }
+                    let bod = if b.cislo.is_empty() { tr("bod", "point").to_string() } else { trf!("bod {}", "point {}", b.cislo) };
+                    let text = match b.z {
+                        Some(z) => format!("{bod}: {}{} m", if z > b.zamereno[2] { "+" } else { "" }, cz(z - b.zamereno[2], 2)),
+                        None => trf!("{}: odebraný", "{}: removed", bod),
+                    };
+                    if ui.add(egui::Label::new(text).sense(egui::Sense::click())).on_hover_text(trf!("zaměřeno {} m, klik ukáže místo", "surveyed {} m, click to show the place", cz(b.zamereno[2], 2))).clicked() {
+                        self.ukazat = Some(mistni_xyz(s, b.zamereno));
+                    }
+                });
+            }
+        });
+        if s.zmenene.len() > 1 && ui.add_enabled(!stav.pracuji, egui::Button::new(tr("Vrátit všechny", "Restore all"))).clicked() {
+            self.vrat_zamereni(stav, s, &s.zmenene.iter().collect::<Vec<_>>());
+        }
     }
 
     fn vratit(&self, stav: &StavSpravce) -> Option<(String, usize, usize)> {
@@ -800,7 +838,7 @@ impl Upravy3D {
             let q = na(st, z);
             // čím dál od řezu, tím slabší
             let sila = (255.0 - 150.0 * (d / pas)) as u8;
-            painter.circle_filled(q, 3.5, if vybrany == Some(i) { MODRA } else { Color32::from_rgba_unmultiplied(239, 159, 39, sila) });
+            painter.circle_filled(q, 3.5, if vybrany == Some(i) { MODRA } else if s.zmenene.iter().any(|z| z.vrchol == Some(i)) { BARVA_ZMENY } else { Color32::from_rgba_unmultiplied(239, 159, 39, sila) });
             if self.najety == Some(i) {
                 painter.circle_stroke(q, 8.0, Stroke::new(2.0, MODRA));
                 let popis = match self.tah {
@@ -907,6 +945,12 @@ impl Upravy3D {
                         }
                     });
                     ui.label(RichText::new(tr("Napište výšku, nebo bod táhněte nahoru a dolů.", "Type the elevation or drag the point up and down.")).small().color(SEDA));
+                    if let Some(b) = s.zmenene.iter().find(|b| b.vrchol == Some(i)) {
+                        ui.label(RichText::new(trf!("zaměřeno {} m", "surveyed {} m", cz(b.zamereno[2], 2))).color(BARVA_ZMENY));
+                        if ui.button(tr("Vrátit zaměřenou výšku", "Restore surveyed elevation")).clicked() {
+                            self.vrat_zamereni(stav, s, &[b]);
+                        }
+                    }
                     if self.vyska.is_some_and(|v| (v - ted).abs() > 0.0005) {
                         ui.horizontal(|ui| {
                             if ui.button(tr("Použít", "Apply")).clicked() {
@@ -934,6 +978,7 @@ impl Upravy3D {
         if !self.zprava.is_empty() {
             ui.label(RichText::new(&self.zprava).small().color(ZELENA));
         }
+        self.panel_zmen(ui, stav, s);
         ui.add_space(10.0);
         ui.label(RichText::new(tr("KONTROLA POVRCHU", "SURFACE CHECK")).small().strong().color(SEDA));
         let nalezy = self.nalezy(s);
@@ -989,12 +1034,18 @@ fn krok(k: f64) -> f64 {
     [1.0, 2.0, 5.0, 10.0].into_iter().map(|n| n * r).find(|n| *n >= k * 0.999).unwrap_or(10.0 * r)
 }
 
+/// Zaměřený bod, jehož výšku úprava změnila.
+pub(super) const BARVA_ZMENY: Color32 = Color32::from_rgb(208, 130, 255);
 pub(super) const BARVA_VYKOP: Color32 = Color32::from_rgb(226, 126, 88);
 pub(super) const BARVA_NASYP: Color32 = Color32::from_rgb(104, 176, 112);
 const ZLUTA_TEXT: Color32 = Color32::from_rgb(255, 210, 80);
 
 pub(super) fn mistni(s: &Sit3D, n: &Nalez) -> [f32; 3] {
-    [(n.poloha[0] - s.pocatek.0) as f32, (n.poloha[1] - s.pocatek.1) as f32, n.poloha[2] as f32]
+    mistni_xyz(s, n.poloha)
+}
+
+pub(super) fn mistni_xyz(s: &Sit3D, q: [f64; 3]) -> [f32; 3] {
+    [(q[0] - s.pocatek.0) as f32, (q[1] - s.pocatek.1) as f32, q[2] as f32]
 }
 
 /// Nadpis, popis a text tlačítka nálezu.
@@ -1488,6 +1539,47 @@ mod testy {
             vazba: None,
             hlaseni: None,
         }
+    }
+
+    #[test]
+    fn zmeneny_bod_jde_vratit_na_zamereni() {
+        let mut z = Zkouska::new();
+        let (m, c) = z.hledej(|_, c| matches!(c, Cil::Vrchol(_)));
+        let Cil::Vrchol(i) = c else { unreachable!() };
+        let s = z.stav.site3d[0].clone();
+        let g = s.povrch.globalni(i);
+        let b = ZmenenyBod { cislo: "7".into(), zamereno: [g.0, g.1, g.2 - 1.0], z: Some(g.2), vrchol: Some(i) };
+        z.stav.site3d = Arc::new(vec![Sit3D { zmenene: vec![b], ..s }]);
+        // klik bod vybere a panel nabídne vrácení
+        z.najed(m);
+        z.tlacitko(m, true);
+        z.tlacitko(m, false);
+        let s = z.stav.site3d[0].clone();
+        let ctx = egui::Context::default();
+        let snimek = |z: &mut Zkouska, e: Vec<egui::Event>| {
+            let vstup = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(260.0, 700.0))), events: e, ..Default::default() };
+            let (u, stav) = (&mut z.okno.pohled.upravy, &z.stav);
+            let mut v = ctx.run_ui(vstup, |ui| u.panel(ui, stav, &s));
+            v.textures_delta.clear();
+        };
+        let mut vraceno = false;
+        for y in (60..260).step_by(6) {
+            let q = Pos2::new(40.0, y as f32);
+            for e in [vec![egui::Event::PointerMoved(q)], vec![]] {
+                snimek(&mut z, e);
+            }
+            for pressed in [true, false] {
+                snimek(&mut z, vec![egui::Event::PointerButton { pos: q, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }]);
+            }
+            let akce = spravce::zaznam_akci::vyber();
+            if let [Akce::UpravitPovrch(_, e)] = &akce[..] {
+                assert_eq!(e[..], [Editace::VlozitBod([g.0, g.1, g.2 - 1.0])]);
+                vraceno = true;
+                break;
+            }
+            z.okno.pohled.upravy.nastav_nastroj(Nastroj::Vyber);
+        }
+        assert!(vraceno, "tlačítko vrácení se nenašlo");
     }
 
     #[test]

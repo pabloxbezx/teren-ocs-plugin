@@ -223,7 +223,8 @@ pub(crate) fn akce(a: spravce::Akce) {
     }
     let Ok(p) = teren::povrch::Povrch::z_definice(d, 0.001) else { return };
     let upravy = d.editace.iter().map(|e| crate::povrchy::Uprava { e: e.clone(), zapnuto: true, ocs: None }).collect();
-    let sit = spravce::sit_z_povrchu(p, "st", "Stávající terén", None, 0.5, 2.5); // i18n:ne
+    let zmenene = teren::zmeny_bodu::zmenene_body(d, &p);
+    let sit = spravce::Sit3D { zmenene, ..spravce::sit_z_povrchu(p, "st", "Stávající terén", None, 0.5, 2.5) }; // i18n:ne
     // všechny sítě od stejného počátku, jako ve výkresu
     let pocatek = sit.pocatek;
     let mut site = vec![sit];

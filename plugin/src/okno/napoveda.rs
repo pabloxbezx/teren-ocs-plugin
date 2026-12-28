@@ -120,6 +120,20 @@ const TEMATA: &[Tema] = &[
             "Kompas: klik na S, J, V, Z natočí pohled od dané světové strany. Uložit obrázek uloží PNG do složky výkresu.",
         ],
     },
+    Tema {
+        id: "3d_upravy",
+        oddil: "Ovládání",
+        nazev: "Úpravy ve 3D",
+        text: &[
+            "Tlačítko Upravit povrch v prohlížeči 3D zapne úpravy. Levé tlačítko dál otáčí pohled; každá úprava je jeden krok zpět (Ctrl+Z).",
+            "Body a hrany: klik vybere bod, potom ho táhněte nahoru a dolů nebo výšku napište. Klik na hranu ji otočí, zelená čára předem ukáže kam.",
+            "Nakreslit hranu: přejeďte levým tlačítkem po hřbetu nebo příkopu. Čára se chytá bodů a trojúhelníky se podél ní srovnají.",
+            "Řez: natáhněte čáru přes terén. V řezu dole jdou body táhnout, kolečko posouvá řez do strany.",
+            "Plošina a jáma: natáhněte obdélník nebo naklikejte rohy a plochu táhněte do výšky. Svahy se napojí na terén, vedle vidíte výkop a násyp. Zapíše se jako nový povrch, terén se nezmění.",
+            "Projít jeden po druhém: průvodce nálezy kontroly. Enter opraví, mezerník přeskočí, P přepíná před a po, Backspace se vrátí o krok.",
+            "Fialově jsou zaměřené body, které mají po úpravách jinou výšku, křížek je odebraný bod. Tlačítko Vrátit obnoví zaměřenou výšku; samotné zaměření ve výkrese se úpravami nemění.",
+        ],
+    },
     Tema { id: "pojmy", oddil: "Pojmy", nazev: "Slovníček", text: &[] },
 ];
 

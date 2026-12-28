@@ -804,6 +804,25 @@ impl Okno {
                     for n in p.upravy.nalezy(s).into_iter().take(if p.upravy.pruvodce.is_some() { 0 } else { 300 }) {
                         painter.circle_stroke(proj(upravy3d::mistni(s, n)).0, 11.0, Stroke::new(2.0, ORANZOVA));
                     }
+                    // zaměřené body, které úpravy změnily; u odebraných křížek
+                    for b in &s.zmenene {
+                        let zam = proj(upravy3d::mistni_xyz(s, b.zamereno)).0;
+                        match b.vrchol.filter(|i| *i < pv.len()) {
+                            Some(i) => {
+                                painter.line_segment([zam, pv[i].0], Stroke::new(1.5, upravy3d::BARVA_ZMENY));
+                                painter.circle_filled(pv[i].0, 5.0, upravy3d::BARVA_ZMENY);
+                                painter.circle_stroke(zam, 3.0, Stroke::new(1.5, upravy3d::BARVA_ZMENY));
+                                if mys.is_some_and(|m| m.distance(pv[i].0) < 9.0) && p.upravy.tah.is_none() {
+                                    painter.text(pv[i].0 + Vec2::new(0.0, -14.0), Align2::CENTER_BOTTOM, trf!("zaměřeno {} m", "surveyed {} m", super::cz(b.zamereno[2], 2)), FontId::proportional(13.0), Color32::WHITE);
+                                }
+                            }
+                            None => {
+                                for d in [Vec2::new(5.0, 5.0), Vec2::new(5.0, -5.0)] {
+                                    painter.line_segment([zam - d, zam + d], Stroke::new(2.0, upravy3d::BARVA_ZMENY));
+                                }
+                            }
+                        }
+                    }
                     if let Some(i) = p.upravy.vybrany_index(s) {
                         painter.circle_filled(pv[i].0, 4.5, MODRA);
                     }

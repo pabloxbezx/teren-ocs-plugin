@@ -21,6 +21,7 @@ pub mod rozpoznani;
 pub mod skupiny;
 pub mod vrstevnice;
 pub mod z_vykresu;
+pub mod zmeny_bodu;
 
 /// Dekóduje text ve Windows-1250 (běžné u exportů z CAD a geodetických programů).
 pub fn dekoduj_cp1250(bajty: &[u8]) -> String {

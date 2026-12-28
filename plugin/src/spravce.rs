@@ -208,6 +208,8 @@ pub struct Sit3D {
     pub nalezy: Vec<teren::kontrola_povrchu::Nalez>,
     pub interval: f64,
     pub hlavni: f64,
+    /// Zaměřené body, které úpravy změnily nebo odebraly.
+    pub zmenene: Vec<teren::zmeny_bodu::ZmenenyBod>,
 }
 
 /// Postaví síť povrchu pro prohlížeč 3D.
@@ -216,7 +218,8 @@ fn sit3d(doc: &CadDocument, z: &ZaznamPovrchu, pocatek: Option<(f64, f64)>) -> R
     let p = teren::povrch::Povrch::z_definice(&def, 0.001).map_err(|e| e.to_string())?;
     let st = styly::styl_povrchu(doc, &z.styl);
     let (interval, hlavni) = st.interval.unwrap_or((z.interval, z.hlavni));
-    Ok(sit_z_povrchu(p, &z.id, &z.jmeno, pocatek, interval, hlavni))
+    let zmenene = teren::zmeny_bodu::zmenene_body(&def, &p);
+    Ok(Sit3D { zmenene, ..sit_z_povrchu(p, &z.id, &z.jmeno, pocatek, interval, hlavni) })
 }
 
 /// Síť hotového povrchu i s nálezy kontroly.
@@ -280,6 +283,7 @@ pub(crate) fn sit_bez_kontroly(p: teren::povrch::Povrch, id: &str, jmeno: &str, 
         povrch: Arc::new(p),
         interval,
         hlavni,
+        zmenene: Vec::new(),
     }
 }
 

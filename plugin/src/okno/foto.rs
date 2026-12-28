@@ -55,6 +55,7 @@ impl Foto {
             ("33_plosina_3d", Uzel::Vykres),
             ("34_jama_3d", Uzel::Vykres),
             ("36_pruvodce_3d", Uzel::Vykres),
+            ("37_zmeny_3d", Uzel::Vykres),
             ("35_zapsana_plosina_3d", Uzel::Vykres),
         ];
         let zalozka = |n: &str| if n.contains("popis") { 1 } else if n.contains("pouziti") { 2 } else { 0 };
@@ -82,6 +83,14 @@ impl Okno {
                 if jmeno.contains("zapsana") {
                     self.pohled.upravy.zapis_plosiny(&crate::spravce::stav(), s);
                 }
+            }
+        }
+        if jmeno.contains("zmeny") {
+            self.pohled.upravy.nastav_nastroj(super::upravy3d::Nastroj::Vyber);
+            if let Some(s) = crate::spravce::stav().site3d.first() {
+                let e = [150usize, 230, 310].iter().map(|&i| s.povrch.globalni(i)).enumerate();
+                let e = e.map(|(k, g)| if k == 2 { teren::povrch::Editace::VyjmoutBod([g.0, g.1]) } else { teren::povrch::Editace::VlozitBod([g.0, g.1, g.2 + 1.5]) }).collect();
+                crate::spravce::posli(crate::spravce::Akce::UpravitPovrch("st".into(), e));
             }
         }
         if jmeno.contains("pruvodce") {
