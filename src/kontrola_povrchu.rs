@@ -577,4 +577,30 @@ mod testy {
             println!("{f}: {} troj., bodů {}, hran {}, plochých {}, okraj {}, {:?}", p.trojuhelniky.len(), c(DruhNalezu::Bod), c(DruhNalezu::Hrana) / 2, c(DruhNalezu::Ploche), c(DruhNalezu::Okraj), s.elapsed());
         }
     }
+
+    #[test]
+    fn nahled_opravy_odpovida_novemu_vypoctu() {
+        let mut body = Vec::new();
+        for i in 0..22 {
+            for j in 0..18 {
+                let (x, y) = (i as f64 * 5.0 + 1.3 * ((i * 7 + j * 3) as f64).sin(), j as f64 * 5.0 + 1.3 * ((i * 5 + j * 11) as f64).cos());
+                if x > 75.0 && y > 55.0 {
+                    continue;
+                }
+                let z = 300.0 + 4.0 * (-((x - 45.0).powi(2) + (y - 45.0).powi(2)) / 500.0).exp() + if (i, j) == (6, 5) { 3.0 } else { 0.0 };
+                body.push(crate::body::Bod { cislo: String::new(), x: -742_000.0 + x, y: -1_041_000.0 + y, z, popis: String::new() });
+            }
+        }
+        let def = crate::povrch::Definice { body, ..Default::default() };
+        let p = Povrch::z_definice(&def, 0.001).unwrap();
+        let nalezy = zkontroluj(&p, &NastaveniKontroly::default());
+        assert!(nalezy.len() > 1, "{nalezy:?}");
+        for n in &nalezy {
+            let nahled = p.po_upravach(&n.opravy).statistika();
+            let znovu = Povrch::z_definice(&crate::povrch::Definice { editace: n.opravy.clone(), ..def.clone() }, 0.001).unwrap().statistika();
+            assert_eq!(nahled.pocet_trojuhelniku, znovu.pocet_trojuhelniku, "{:?}", n.druh);
+            assert!((nahled.plocha_3d - znovu.plocha_3d).abs() < 1e-6, "{:?}", n.druh);
+            assert!((nahled.plocha_3d - p.statistika().plocha_3d).abs() > 1e-9, "{:?} nic nezměnila", n.druh);
+        }
+    }
 }

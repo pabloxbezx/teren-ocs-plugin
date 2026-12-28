@@ -268,6 +268,9 @@ fn klic(a: usize, b: usize) -> (usize, usize) {
     (a.min(b), a.max(b))
 }
 
+/// Jak blízko musí být vrchol, kterého se úprava týká [m].
+const TOL_EDITACE: f64 = 0.001;
+
 impl Povrch {
     /// Vytvoří povrch jen z vybraných bodů (`vyber` = indexy do `body`).
     pub fn z_bodu(body: &[Bod], vyber: &[usize], nastaveni: &NastaveniPovrchu) -> Result<Self, ChybaPovrchu> {
@@ -430,7 +433,6 @@ impl Povrch {
     }
 
     fn z_definice_vnitrni(def: &Definice, tolerance_duplicit: f64) -> Result<Self, ChybaPovrchu> {
-        const TOL_EDITACE: f64 = 0.001;
         let odebrane: Vec<[f64; 2]> = def
             .editace
             .iter()
@@ -653,6 +655,35 @@ impl Povrch {
             }
         }
         Ok(povrch)
+    }
+
+    /// Povrch po úpravách hotové sítě (náhled opravy bez nového výpočtu).
+    pub fn po_upravach(&self, upravy: &[Editace]) -> Self {
+        let mut p = self.clone();
+        let mut volne = HashSet::new();
+        for e in upravy {
+            match e {
+                Editace::OtocitHranu(a, b) => {
+                    let _ = p.otoc_hranu_global(*a, *b);
+                }
+                Editace::VlozitBod(q) => {
+                    p.vloz_bod(*q, &mut volne);
+                }
+                Editace::VyjmoutBod(q) => {
+                    if let Some(i) = p.nejblizsi_vrchol(q[0], q[1], TOL_EDITACE) {
+                        p.vyjmi_vrchol(i, &mut volne);
+                    }
+                }
+                Editace::SmazatTrojuhelnik(q) => {
+                    p.smaz_trojuhelnik_global(q[0], q[1]);
+                }
+                Editace::SmazatHranu(a, b) => {
+                    p.smaz_hranu_global(*a, *b);
+                }
+                Editace::PridatBod(_) | Editace::OdebratBod(_) | Editace::PridatHranu(..) | Editace::Zvednout(_) => {}
+            }
+        }
+        p
     }
 
     /// Globální souřadnice vrcholu.

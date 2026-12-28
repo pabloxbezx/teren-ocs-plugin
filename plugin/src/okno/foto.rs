@@ -54,6 +54,7 @@ impl Foto {
             ("32_rez_3d", Uzel::Vykres),
             ("33_plosina_3d", Uzel::Vykres),
             ("34_jama_3d", Uzel::Vykres),
+            ("36_pruvodce_3d", Uzel::Vykres),
             ("35_zapsana_plosina_3d", Uzel::Vykres),
         ];
         let zalozka = |n: &str| if n.contains("popis") { 1 } else if n.contains("pouziti") { 2 } else { 0 };
@@ -82,6 +83,9 @@ impl Okno {
                     self.pohled.upravy.zapis_plosiny(&crate::spravce::stav(), s);
                 }
             }
+        }
+        if jmeno.contains("pruvodce") {
+            self.pohled.upravy.nastav_nastroj(super::upravy3d::Nastroj::Pruvodce);
         }
         if jmeno.ends_with("ukazat") {
             let stav = crate::spravce::stav();
@@ -149,7 +153,8 @@ impl Okno {
             return;
         }
         f.snimek += 1;
-        if f.snimek >= 8 {
+        let snimku = if f.kroky[f.i].0.contains("pruvodce") || f.kroky[f.i].0.contains("ukazat") { 200 } else { 8 };
+        if f.snimek >= snimku {
             f.ceka = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
         }

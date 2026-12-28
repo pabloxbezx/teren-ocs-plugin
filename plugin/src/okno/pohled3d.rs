@@ -15,9 +15,22 @@ pub(super) enum Barvy {
     Sklon,
 }
 
+/// Plynulý přelet k místu. Měřítko a posun jsou vůči terénu, takže let
+/// nevadí ani výměna povrchu.
+struct Let {
+    cil: [f64; 3],
+    od: f64,
+    m0: f32,
+    m1: f32,
+    posun: Vec2,
+}
+
+const DELKA_LETU: f64 = 0.7;
+
 pub(super) struct Pohled3D {
     /// Střed (globálně) a rozměr zobrazených sítí z minulého snímku.
     ramec: Option<([f64; 3], f32)>,
+    let_k: Option<Let>,
     yaw: f32,
     pitch: f32,
     zoom: f32,
@@ -71,6 +84,7 @@ impl Default for Pohled3D {
             zprava: String::new(),
             upravy: Default::default(),
             ramec: None,
+            let_k: None,
         }
     }
 }
@@ -87,6 +101,11 @@ impl Pohled3D {
     fn nacti(&mut self) {
         self.nacteno = self.povrchy.clone();
         spravce::posli(Akce::Nacti3D(self.povrchy.clone()));
+    }
+
+    #[cfg(test)]
+    pub(super) fn pod_kurzorem(&self) -> Option<[f32; 3]> {
+        self.pod_kurzorem
     }
 
     #[cfg(test)]
@@ -433,6 +452,7 @@ impl Okno {
             rect.center() + pan + Vec2::new(x1, -(y1 * sp + z * cp)) * (zaklad * zoom)
         };
         let stred_modelu = [cx, cy, cz];
+        let cas = ui.input(|i| i.time);
         // přidaný, vypnutý nebo upravený povrch změní střed a rozměr – terén
         // ale zůstane na obrazovce tam, kde byl
         let po = site[0].pocatek;
@@ -612,10 +632,36 @@ impl Okno {
         }
 
         if let Some(q) = p.upravy.ukazat.take() {
-            p.zoom = p.zoom.max(rozmer / 60.0).clamp(1.0, 60.0);
-            p.pan = Vec2::ZERO;
-            p.pan = rect.center() - promitni(p.yaw, p.pitch, p.zoom, Vec2::ZERO, q);
+            p.let_k = Some(Let {
+                cil: [q[0] as f64 + po.0, q[1] as f64 + po.1, q[2] as f64],
+                od: cas,
+                m0: p.zoom / rozmer,
+                m1: p.zoom.max(rozmer / 60.0).clamp(1.0, 60.0) / rozmer,
+                posun: promitni(p.yaw, p.pitch, p.zoom, p.pan, q) - rect.center(),
+            });
         }
+        // ruční pohyb pohledu let přeruší
+        if resp.dragged() || (resp.hovered() && ui.input(|i| i.smooth_scroll_delta.y != 0.0)) {
+            p.let_k = None;
+        }
+        if let Some(l) = &p.let_k {
+            let t = ((cas - l.od) / DELKA_LETU).clamp(0.0, 1.0) as f32;
+            let e = t * t * (3.0 - 2.0 * t);
+            let q = [(l.cil[0] - po.0) as f32, (l.cil[1] - po.1) as f32, l.cil[2] as f32];
+            p.zoom = rozmer * l.m0 * (l.m1 / l.m0).powf(e);
+            p.pan = l.posun * (1.0 - e) + (rect.center() - promitni(p.yaw, p.pitch, p.zoom, Vec2::ZERO, q));
+            if t >= 1.0 {
+                p.let_k = None;
+            }
+            ui.ctx().request_repaint();
+        }
+        // průvodce opravami: terén po opravě (barvy a měřítko zůstávají)
+        let mut site = site;
+        let opraveny = p.upravy.pruvodce.as_mut().and_then(|g| if g.je_po(cas) { g.sit() } else { None }).filter(|o| o.id == site[0].id);
+        if let Some(o) = &opraveny {
+            site[0] = o;
+        }
+        let site = site;
         let (sy, cyw) = p.yaw.sin_cos();
         let (sp, cp) = p.pitch.sin_cos();
         let stred = rect.center() + p.pan;
@@ -724,7 +770,7 @@ impl Okno {
                 }
             }
             if poradi == 0 {
-                if p.vrstevnice {
+                if p.vrstevnice || p.upravy.pruvodce.is_some() {
                     for (hlavni, b) in &s.vrstevnice {
                         let body: Vec<Pos2> = b.iter().map(|v| proj(*v).0).collect();
                         let [r, g, b2] = barvy3d[2];
@@ -752,7 +798,10 @@ impl Okno {
                 }
                 if p.upravy.zap {
                     const NOVA: Color32 = Color32::from_rgb(93, 202, 165);
-                    for n in p.upravy.nalezy(s).into_iter().take(300) {
+                    if let Some(g) = &p.upravy.pruvodce {
+                        kresli_nalez(&painter, g, opraveny.is_some(), s, &proj, rect);
+                    }
+                    for n in p.upravy.nalezy(s).into_iter().take(if p.upravy.pruvodce.is_some() { 0 } else { 300 }) {
                         painter.circle_stroke(proj(upravy3d::mistni(s, n)).0, 11.0, Stroke::new(2.0, ORANZOVA));
                     }
                     if let Some(i) = p.upravy.vybrany_index(s) {
@@ -965,6 +1014,26 @@ impl Okno {
         let info = trf!("{} · {} trojúhelníků · {} bodů · převýšení ×{} · {:.2} – {:.2} m n. m.", "{} · {} triangles · {} points · exaggeration ×{} · {:.2} – {:.2} m a.s.l.", jmena.join(" + "), n_troj, n_bodu, p.prevyseni, zmin, zmax);
         painter.text(rect.left_bottom() + Vec2::new(90.0, -10.0), Align2::LEFT_BOTTOM, info, FontId::proportional(12.0), SEDA);
     }
+}
+
+/// Nález průvodce: změněné trojúhelníky, místo a nápis, který stav je vidět.
+fn kresli_nalez(painter: &egui::Painter, g: &upravy3d::Pruvodce, po: bool, s: &Sit3D, proj: &dyn Fn([f32; 3]) -> (Pos2, f32), rect: egui::Rect) {
+    let Some(n) = &g.nalez else { return };
+    let barva = if po { Color32::from_rgb(93, 202, 165) } else { ORANZOVA };
+    for t in g.zmena(po).iter().take(3000) {
+        let q = t.map(|v| proj(v).0);
+        painter.add(egui::Shape::closed_line(q.to_vec(), Stroke::new(2.0, barva)));
+    }
+    let mut q = upravy3d::mistni(s, n);
+    if let Some(z) = s.povrch.vyska(n.poloha[0], n.poloha[1]) {
+        q[2] = z as f32;
+    }
+    painter.circle_stroke(proj(q).0, 14.0, Stroke::new(2.0, barva));
+    let text = if po { tr("PO OPRAVĚ", "AFTER") } else { tr("PŘED OPRAVOU", "BEFORE") };
+    let galej = painter.layout_no_wrap(text.into(), FontId::proportional(15.0), Color32::from_rgb(20, 20, 20));
+    let r = egui::Rect::from_min_size(rect.left_top() + Vec2::splat(12.0), galej.size() + Vec2::new(18.0, 10.0));
+    painter.rect_filled(r, 5.0, barva);
+    painter.galley(r.min + Vec2::new(9.0, 5.0), galej, Color32::from_rgb(20, 20, 20));
 }
 
 fn v_mnohouhelniku(p: &[Pos2], m: Pos2) -> bool {

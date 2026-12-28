@@ -35,6 +35,63 @@ pub(super) enum Nastroj {
     Rez,
     /// Plošina nebo jáma se svahy.
     Plosina,
+    /// Průvodce nálezy kontroly.
+    Pruvodce,
+}
+
+/// Prochází nálezy jeden po druhém a ukazuje stav před opravou a po ní.
+pub(super) struct Pruvodce {
+    pub nalez: Option<Nalez>,
+    /// Povrch, pro který nález platí.
+    povrch: Arc<Povrch>,
+    /// Síť po opravě.
+    po: Option<Arc<Sit3D>>,
+    zmena_pred: Vec<[[f32; 3]; 3]>,
+    zmena_po: Vec<[[f32; 3]; 3]>,
+    /// Kdy se nález poprvé vykreslil (čas okna).
+    od: Option<f64>,
+    /// Ručně zvolený pohled: `true` = po opravě.
+    rucne: Option<bool>,
+    /// Odeslaná změna – čeká se na nový povrch.
+    ceka: Option<Instant>,
+    /// Rozhodnuté nálezy: klíč, místo, opraveno (jinak přeskočeno).
+    rozhodnuti: Vec<(String, [f64; 2], bool)>,
+    /// Nález, na který se má průvodce vrátit.
+    vratit_na: Option<String>,
+}
+
+impl Pruvodce {
+    fn novy(s: &Sit3D) -> Self {
+        Self { nalez: None, povrch: s.povrch.clone(), po: None, zmena_pred: Vec::new(), zmena_po: Vec::new(), od: None, rucne: None, ceka: None, rozhodnuti: Vec::new(), vratit_na: None }
+    }
+
+    /// Ukazuje se stav po opravě? Sám se přepne chvíli po příletu.
+    pub fn je_po(&mut self, cas: f64) -> bool {
+        let od = *self.od.get_or_insert(cas);
+        self.ceka.is_some() || self.rucne.unwrap_or(cas - od > PREPNOUT_PO)
+    }
+
+    pub fn sit(&self) -> Option<Arc<Sit3D>> {
+        self.po.clone()
+    }
+
+    pub fn zmena(&self, po: bool) -> &[[[f32; 3]; 3]] {
+        if po { &self.zmena_po } else { &self.zmena_pred }
+    }
+}
+
+/// Jak dlouho je po příletu vidět stav před opravou [s].
+const PREPNOUT_PO: f64 = 1.6;
+
+/// Trojúhelníky sítě `a`, které v `b` nejsou.
+fn rozdil(a: &Sit3D, b: &Sit3D) -> Vec<[[f32; 3]; 3]> {
+    let klic = |s: &Sit3D, t: &[u32; 3]| {
+        let mut k = t.map(|i| s.vrcholy[i as usize].map(f32::to_bits));
+        k.sort_unstable();
+        k
+    };
+    let v_b: HashSet<_> = b.troj.iter().map(|t| klic(b, t)).collect();
+    a.troj.iter().filter(|t| !v_b.contains(&klic(a, t))).map(|t| t.map(|i| a.vrcholy[i as usize])).collect()
 }
 
 /// Co se právě táhne při návrhu plošiny.
@@ -141,6 +198,7 @@ pub(super) struct Upravy3D {
     pred: Option<(String, Arc<Povrch>)>,
     /// Vrchol a místo řezu pod kurzorem – ukážou se i ve 3D.
     pub najety: Option<usize>,
+    pub pruvodce: Option<Pruvodce>,
     pub plosina: Option<NavrhPlosiny>,
     pub tah_plosiny: Option<TahPlosiny>,
     /// Naposledy použité sklony.
@@ -270,6 +328,7 @@ impl Upravy3D {
         self.tah = None;
         self.cil = None;
         self.plosina = None;
+        self.pruvodce = None;
         self.tah_plosiny = None;
     }
 
@@ -286,6 +345,147 @@ impl Upravy3D {
     pub fn navrh(&mut self) -> &mut NavrhPlosiny {
         let svahy = self.svahy;
         self.plosina.get_or_insert_with(|| NavrhPlosiny::novy(svahy))
+    }
+
+    fn vratit(&self, stav: &StavSpravce) -> Option<(String, usize, usize)> {
+        self.historie.last().filter(|h| stav.povrchy.iter().any(|p| p.id == h.0 && p.upravy.len() == h.2)).cloned()
+    }
+
+    fn vrat(&mut self, stav: &StavSpravce) -> bool {
+        let Some((id, pred, _)) = self.vratit(stav) else { return false };
+        self.historie.pop();
+        self.cekam = None;
+        self.vyska = None;
+        self.pred = None;
+        self.zprava = tr("Úprava vrácena", "Edit undone").into();
+        spravce::posli(Akce::UpravyZkratit(id, pred));
+        true
+    }
+
+    /// Připraví nález, který je na řadě: nejdřív místa po jednom od nejbližšího,
+    /// hromadné nálezy až nakonec. Vrací počet zbývajících.
+    fn krok_pruvodce(&mut self, stav: &StavSpravce, s: &Sit3D) -> usize {
+        let mut p = self.pruvodce.take().unwrap_or_else(|| Pruvodce::novy(s));
+        let zmeneno = !Arc::ptr_eq(&p.povrch, &s.povrch);
+        if let Some(od) = p.ceka {
+            if zmeneno || (!stav.pracuji && od.elapsed() > Duration::from_secs(20)) {
+                p.ceka = None;
+                p.nalez = None;
+            }
+        } else if zmeneno {
+            // povrch se změnil jinde – tentýž nález připravit znovu
+            p.vratit_na = p.vratit_na.take().or(p.nalez.take().map(|n| n.klic()));
+        }
+        let zbyva: Vec<Nalez> = self.nalezy(s).into_iter().filter(|n| !p.rozhodnuti.iter().any(|r| r.2 && r.0 == n.klic())).cloned().collect();
+        if p.ceka.is_none() && p.nalez.is_none() {
+            let hromadny = |n: &Nalez| matches!(n.druh, DruhNalezu::Ploche | DruhNalezu::Okraj);
+            let vratit_na = p.vratit_na.take();
+            let dalsi = zbyva.iter().find(|n| Some(n.klic()) == vratit_na).or_else(|| match p.rozhodnuti.last() {
+                Some((_, m, _)) => {
+                    let d = |n: &Nalez| (n.poloha[0] - m[0]).hypot(n.poloha[1] - m[1]);
+                    zbyva.iter().filter(|n| !hromadny(n)).min_by(|a, b| d(a).total_cmp(&d(b))).or(zbyva.first())
+                }
+                None => zbyva.first(),
+            });
+            p.povrch = s.povrch.clone();
+            (p.po, p.od, p.rucne) = (None, None, None);
+            if let Some(n) = dalsi {
+                let po = Arc::new(spravce::sit_bez_kontroly(s.povrch.po_upravach(&n.opravy), &s.id, &s.jmeno, Some(s.pocatek), s.interval, s.hlavni));
+                p.zmena_pred = rozdil(s, &po);
+                p.zmena_po = rozdil(&po, s);
+                p.po = Some(po);
+                self.ukazat = Some(mistni(s, n));
+                p.nalez = Some(n.clone());
+            }
+        }
+        self.pruvodce = Some(p);
+        zbyva.len()
+    }
+
+    fn panel_pruvodce(&mut self, ui: &mut egui::Ui, stav: &StavSpravce, s: &Sit3D) {
+        let klavesy = !ui.ctx().egui_wants_keyboard_input();
+        let stisk = |k: egui::Key| klavesy && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+        let (enter, mezera, klavesa_p, zpet) = (stisk(egui::Key::Enter), stisk(egui::Key::Space), stisk(egui::Key::P), stisk(egui::Key::Backspace));
+        let zbyva = self.krok_pruvodce(stav, s);
+        let cas = ui.input(|i| i.time);
+        let Some(p) = &mut self.pruvodce else { return };
+        let volno = p.ceka.is_none() && !stav.pracuji;
+        let hotovo = p.rozhodnuti.len();
+        let lze_zpet = volno && hotovo > 0;
+        let (mut opravit, mut preskocit, mut vratit) = (false, false, false);
+        ui.add_space(6.0);
+        if let Some(n) = p.nalez.clone() {
+            let celkem = hotovo + zbyva + p.ceka.is_some() as usize;
+            let poradi = if p.ceka.is_some() { hotovo.max(1) } else { hotovo + 1 };
+            ui.label(RichText::new(trf!("Nález {} z {}", "Finding {} of {}", poradi, celkem.max(poradi))).color(ORANZOVA));
+            let (nadpis, popis, oprava) = texty(&n);
+            ui.label(RichText::new(nadpis).strong().size(16.0));
+            ui.label(RichText::new(popis).color(SEDA));
+            ui.add_space(6.0);
+            let po = p.je_po(cas);
+            ui.horizontal(|ui| {
+                if ui.selectable_label(!po, tr("Před", "Before")).clicked() || (klavesa_p && po) {
+                    p.rucne = Some(false);
+                }
+                if ui.selectable_label(po, tr("Po opravě", "After")).clicked() || (klavesa_p && !po) {
+                    p.rucne = Some(true);
+                }
+                ui.label(RichText::new(tr("klávesa P", "key P")).small().color(SEDA));
+            });
+            ui.add_space(8.0);
+            ui.add_enabled_ui(volno, |ui| {
+                opravit = ui.add(egui::Button::new(RichText::new(oprava).strong()).shortcut_text("Enter").min_size(egui::vec2(190.0, 32.0))).clicked() || enter;
+                preskocit = ui.add(egui::Button::new(tr("Přeskočit", "Skip")).shortcut_text(tr("mezerník", "Space")).min_size(egui::vec2(190.0, 26.0))).clicked() || mezera;
+            });
+        } else {
+            ui.label(RichText::new(tr("Hotovo, další nález není.", "Done, there are no more findings.")).strong().color(ZELENA));
+            let opraveno = p.rozhodnuti.iter().filter(|r| r.2).count();
+            ui.label(trf!("opraveno {}, přeskočeno {}", "fixed {}, skipped {}", opraveno, hotovo - opraveno));
+        }
+        ui.add_space(8.0);
+        ui.add_enabled_ui(lze_zpet, |ui| {
+            vratit = ui.add(egui::Button::new(tr("O krok zpět", "One step back")).shortcut_text("Backspace")).clicked() || zpet;
+        });
+        if ui.add(egui::Button::new(tr("Ukončit průvodce", "Close the guide")).shortcut_text("Esc")).clicked() {
+            self.nastav_nastroj(Nastroj::Vyber);
+            return;
+        }
+        if volno && (opravit || preskocit) {
+            self.rozhodni(stav, s, opravit);
+        } else if lze_zpet && vratit {
+            self.pruvodce_zpet(stav, s);
+        }
+        ui.ctx().request_repaint_after(Duration::from_millis(100));
+    }
+
+    /// Opraví nebo přeskočí nález, který je na řadě.
+    fn rozhodni(&mut self, stav: &StavSpravce, s: &Sit3D, opravit: bool) {
+        let Some(p) = &mut self.pruvodce else { return };
+        let Some(n) = p.nalez.clone() else { return };
+        p.rozhodnuti.push((n.klic(), [n.poloha[0], n.poloha[1]], opravit));
+        if opravit {
+            p.ceka = Some(Instant::now());
+            self.posli(stav, s, n.opravy);
+        } else {
+            p.nalez = None;
+            self.preskocene.insert(format!("{}|{}", s.id, n.klic()));
+        }
+    }
+
+    fn pruvodce_zpet(&mut self, stav: &StavSpravce, s: &Sit3D) {
+        let Some((klic, _, opraveno)) = self.pruvodce.as_ref().and_then(|p| p.rozhodnuti.last().cloned()) else { return };
+        if opraveno && !self.vrat(stav) {
+            return;
+        }
+        self.preskocene.remove(&format!("{}|{}", s.id, klic));
+        if let Some(p) = &mut self.pruvodce {
+            p.rozhodnuti.pop();
+            p.vratit_na = Some(klic);
+            p.nalez = None;
+            p.po = None;
+            p.povrch = s.povrch.clone();
+            p.ceka = opraveno.then(Instant::now);
+        }
     }
 
     /// Panel návrhu plošiny: výška, sklony, kubatura a zápis.
@@ -677,7 +877,7 @@ impl Upravy3D {
             self.nastav_nastroj(Nastroj::Vyber);
         }
         let pokyn = match self.nastroj {
-            Nastroj::Vyber | Nastroj::Plosina => "",
+            Nastroj::Vyber | Nastroj::Plosina | Nastroj::Pruvodce => "",
             Nastroj::Hrana => tr("Stiskněte levé tlačítko a přejeďte přes body. Čára se jich chytá sama. Pohled otáčí prostřední tlačítko, Esc kreslení ukončí.", "Press the left button and drag across the points; the line snaps to them. The middle button orbits, Esc ends drawing."),
             Nastroj::Rez => tr("Levým tlačítkem natáhněte čáru přes terén, řez se ukáže dole. Pohled otáčí prostřední tlačítko.", "Drag a line across the terrain with the left button; the section appears below. The middle button orbits."),
         };
@@ -686,6 +886,10 @@ impl Upravy3D {
         }
         if self.nastroj == Nastroj::Plosina {
             self.panel_plosiny(ui, stav, s);
+            return;
+        }
+        if self.nastroj == Nastroj::Pruvodce {
+            self.panel_pruvodce(ui, stav, s);
             return;
         }
         ui.add_enabled_ui(!stav.pracuji, |ui| {
@@ -720,18 +924,11 @@ impl Upravy3D {
                 }
             }
             ui.add_space(4.0);
-            let vratit = self.historie.last().filter(|h| stav.povrchy.iter().any(|p| p.id == h.0 && p.upravy.len() == h.2)).cloned();
+            let vratit = self.vratit(stav);
             if ui.add_enabled(vratit.is_some(), egui::Button::new(tr("Vrátit poslední úpravu", "Undo last edit")).shortcut_text("Ctrl+Z")).clicked()
                 || (vratit.is_some() && !ui.ctx().egui_wants_keyboard_input() && ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Z)))
             {
-                if let Some((id, pred, _)) = vratit {
-                    self.historie.pop();
-                    self.cekam = None;
-                    self.vyska = None;
-                    self.pred = None;
-                    self.zprava = tr("Úprava vrácena", "Edit undone").into();
-                    spravce::posli(Akce::UpravyZkratit(id, pred));
-                }
+                self.vrat(stav);
             }
         });
         if !self.zprava.is_empty() {
@@ -744,6 +941,14 @@ impl Upravy3D {
             ui.label(RichText::new(tr("bez nálezů", "no findings")).color(ZELENA));
         } else {
             ui.label(RichText::new(trf!("nálezy: {}", "findings: {}", nalezy.len())).color(ORANZOVA));
+            if ui
+                .button(RichText::new(tr("Projít jeden po druhém", "Go through one by one")).strong())
+                .on_hover_text(tr("pohled přiletí k nálezu a ukáže stav před opravou a po ní", "the view flies to each finding and shows it before and after the fix"))
+                .clicked()
+            {
+                self.nastav_nastroj(Nastroj::Pruvodce);
+                return;
+            }
         }
         if !self.preskocene.is_empty() && ui.small_button(tr("Ukázat i přeskočené", "Show skipped too")).clicked() {
             self.preskocene.clear();
@@ -1176,6 +1381,113 @@ mod testy {
         let Some(Cil::Vrchol(k)) = z.najed(m) else { panic!("povrch po vypnutí terénu odskočil") };
         let q = z.stav.site3d[0].povrch.globalni(k);
         assert!((q.0 - g.0).hypot(q.1 - g.1) < 0.01, "{q:?} {g:?}");
+    }
+
+    #[test]
+    fn pruvodce_opravi_preskoci_a_vrati() {
+        let mut z = Zkouska::new();
+        // dva vadné body daleko od sebe
+        let mut body: Vec<Bod> = Vec::new();
+        for i in 0..12 {
+            for j in 0..12 {
+                let (x, y) = (i as f64 * 5.0 + ((i * 7 + j * 3) as f64).sin(), j as f64 * 5.0 + ((i * 5 + j * 11) as f64).cos());
+                let chyba = if (i, j) == (3, 3) { 4.0 } else if (i, j) == (8, 8) { -3.0 } else { 0.0 };
+                body.push(Bod { cislo: String::new(), x: -823_000.0 + x, y: -1_070_000.0 + y, z: 300.0 + 0.1 * x + chyba, popis: String::new() });
+            }
+        }
+        let postav = |e: Vec<Editace>| {
+            let p = Povrch::z_definice(&teren::povrch::Definice { body: body.clone(), editace: e, ..Default::default() }, 0.001).unwrap();
+            Arc::new(vec![spravce::sit_z_povrchu(p, "st", "st", None, 0.5, 2.5)])
+        };
+        z.stav.site3d = postav(vec![]);
+        z.stav.povrchy = vec![prehled(0)];
+        let bodu = z.stav.site3d[0].nalezy.iter().filter(|n| n.druh == DruhNalezu::Bod).count();
+        assert_eq!(bodu, 2, "{:?}", z.stav.site3d[0].nalezy);
+        let ctx = egui::Context::default();
+        let panel = |z: &mut Zkouska, k: Option<egui::Key>| {
+            let e = k.map(|key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+            let vstup = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(260.0, 700.0))), events: e.into_iter().collect(), ..Default::default() };
+            let s = z.stav.site3d[0].clone();
+            let (u, stav) = (&mut z.okno.pohled.upravy, &z.stav);
+            let mut v = ctx.run_ui(vstup, |ui| u.panel(ui, stav, &s));
+            v.textures_delta.clear();
+        };
+        let klic = |z: &Zkouska| z.okno.pohled.upravy.pruvodce.as_ref().unwrap().nalez.as_ref().map(|n| n.klic());
+        z.okno.pohled.upravy.nastav_nastroj(Nastroj::Pruvodce);
+        panel(&mut z, None);
+        let prvni = klic(&z).expect("první nález");
+        let q = z.okno.pohled.upravy.pruvodce.as_ref().unwrap();
+        assert!(!q.zmena_pred.is_empty() && !q.zmena_po.is_empty());
+
+        // pohled doletí k nálezu
+        for _ in 0..30 {
+            z.snimek(vec![]);
+        }
+        let n = q_poloha(&z);
+        z.snimek(vec![egui::Event::PointerMoved(Pos2::new(450.0, 350.0))]);
+        z.snimek(vec![]);
+        let k = z.okno.pohled.pod_kurzorem().expect("terén uprostřed");
+        assert!((k[0] - n[0]).hypot(k[1] - n[1]) < 3.0, "{k:?} {n:?}");
+        assert!(spravce::zaznam_akci::vyber().is_empty());
+
+        // Enter opraví; dokud nepřijde nový povrch, další klávesa nic neudělá
+        panel(&mut z, Some(egui::Key::Enter));
+        panel(&mut z, Some(egui::Key::Enter));
+        let akce = spravce::zaznam_akci::vyber();
+        let [Akce::UpravitPovrch(_, e)] = &akce[..] else { panic!("{akce:?}") };
+        z.stav.site3d = postav(e.clone());
+        z.stav.povrchy = vec![prehled(e.len())];
+        panel(&mut z, None);
+        let druhy = klic(&z).expect("druhý nález");
+        assert_ne!(prvni, druhy);
+
+        // mezerník přeskočí, Backspace se vrátí k přeskočenému
+        panel(&mut z, Some(egui::Key::Space));
+        panel(&mut z, None);
+        assert_ne!(klic(&z).as_ref(), Some(&druhy));
+        panel(&mut z, Some(egui::Key::Backspace));
+        panel(&mut z, None);
+        assert_eq!(klic(&z).as_ref(), Some(&druhy));
+        assert!(spravce::zaznam_akci::vyber().is_empty());
+
+        // další Backspace vrátí i opravu
+        panel(&mut z, Some(egui::Key::Backspace));
+        let akce = spravce::zaznam_akci::vyber();
+        assert!(matches!(&akce[..], [Akce::UpravyZkratit(_, 0)]), "{akce:?}");
+        z.stav.site3d = postav(vec![]);
+        z.stav.povrchy = vec![prehled(0)];
+        panel(&mut z, None);
+        assert_eq!(klic(&z), Some(prvni));
+        panel(&mut z, Some(egui::Key::Escape));
+        assert!(z.okno.pohled.upravy.pruvodce.is_none());
+    }
+
+    fn q_poloha(z: &Zkouska) -> [f32; 3] {
+        mistni(&z.stav.site3d[0], z.okno.pohled.upravy.pruvodce.as_ref().unwrap().nalez.as_ref().unwrap())
+    }
+
+    /// Přehled povrchu „st“ s daným počtem úprav.
+    fn prehled(uprav: usize) -> spravce::PrehledPovrchu {
+        spravce::PrehledPovrchu {
+            id: "st".into(),
+            jmeno: "st".into(),
+            aktivni: true,
+            zastaraly: false,
+            auto: false,
+            styl: String::new(),
+            interval: 0.5,
+            hlavni: 2.5,
+            max_hrana: None,
+            skupiny: Vec::new(),
+            vyloucene_kody: String::new(),
+            stat: Default::default(),
+            pocet_bodu: 0,
+            vylouceno_bodu: 0,
+            polozky: Vec::new(),
+            upravy: (0..uprav).map(|_| crate::povrchy::Uprava { e: Editace::Zvednout(0.0), zapnuto: true, ocs: None }).collect(),
+            vazba: None,
+            hlaseni: None,
+        }
     }
 
     #[test]

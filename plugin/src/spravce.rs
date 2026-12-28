@@ -207,6 +207,7 @@ pub struct Sit3D {
     /// Nálezy kontroly povrchu.
     pub nalezy: Vec<teren::kontrola_povrchu::Nalez>,
     pub interval: f64,
+    pub hlavni: f64,
 }
 
 /// Postaví síť povrchu pro prohlížeč 3D.
@@ -220,6 +221,15 @@ fn sit3d(doc: &CadDocument, z: &ZaznamPovrchu, pocatek: Option<(f64, f64)>) -> R
 
 /// Síť hotového povrchu i s nálezy kontroly.
 pub(crate) fn sit_z_povrchu(p: teren::povrch::Povrch, id: &str, jmeno: &str, pocatek: Option<(f64, f64)>, interval: f64, hlavni: f64) -> Sit3D {
+    let mut s = sit_bez_kontroly(p, id, jmeno, pocatek, interval, hlavni);
+    s.nalezy = teren::kontrola_povrchu::zkontroluj(
+        &s.povrch,
+        &teren::kontrola_povrchu::NastaveniKontroly { prah_bodu: nastaveni::akt().prah_kontroly, ..Default::default() },
+    );
+    s
+}
+
+pub(crate) fn sit_bez_kontroly(p: teren::povrch::Povrch, id: &str, jmeno: &str, pocatek: Option<(f64, f64)>, interval: f64, hlavni: f64) -> Sit3D {
     let o = pocatek.unwrap_or(p.pocatek);
     let mistni = |x: f64, y: f64, zz: f64| [(x - o.0) as f32, (y - o.1) as f32, zz as f32];
     let vrcholy: Vec<[f32; 3]> = (0..p.vrcholy.len())
@@ -266,12 +276,10 @@ pub(crate) fn sit_z_povrchu(p: teren::povrch::Povrch, id: &str, jmeno: &str, poc
         vrstevnice,
         z_min: s.z_min,
         z_max: s.z_max,
-        nalezy: teren::kontrola_povrchu::zkontroluj(
-            &p,
-            &teren::kontrola_povrchu::NastaveniKontroly { prah_bodu: nastaveni::akt().prah_kontroly, ..Default::default() },
-        ),
+        nalezy: Vec::new(),
         povrch: Arc::new(p),
         interval,
+        hlavni,
     }
 }
 
