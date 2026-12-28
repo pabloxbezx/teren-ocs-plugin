@@ -102,26 +102,7 @@ pub(super) fn najdi_cil(pv: &[(Pos2, f32)], troj: &[[u32; 3]], m: Pos2) -> Optio
 
 /// Úseky vrstevnic v jednom trojúhelníku (pro náhled změny).
 pub(super) fn vrstevnice_v(t: [[f32; 3]; 3], interval: f32) -> Vec<[[f32; 3]; 2]> {
-    let (lo, hi) = (t[0][2].min(t[1][2]).min(t[2][2]), t[0][2].max(t[1][2]).max(t[2][2]));
-    if interval <= 0.0 || (hi - lo) / interval > 200.0 {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    for k in (lo / interval).ceil() as i64..=(hi / interval).floor() as i64 {
-        let z = k as f32 * interval + 1e-4;
-        let mut b = Vec::with_capacity(2);
-        for (p, q) in [(0, 1), (1, 2), (2, 0)] {
-            let (p, q) = (t[p], t[q]);
-            if (p[2] < z) != (q[2] < z) {
-                let s = (z - p[2]) / (q[2] - p[2]);
-                b.push([p[0] + (q[0] - p[0]) * s, p[1] + (q[1] - p[1]) * s, z]);
-            }
-        }
-        if let [a, b] = b[..] {
-            out.push([a, b]);
-        }
-    }
-    out
+    teren::vrstevnice::v_trojuhelniku(t.map(|b| b.map(f64::from)), interval as f64).into_iter().map(|u| u.map(|b| b.map(|v| v as f32))).collect()
 }
 
 /// Trojúhelníky, které vzniknou otočením hrany (nebo důvod, proč to nejde).

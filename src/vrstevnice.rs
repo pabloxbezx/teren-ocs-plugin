@@ -30,6 +30,29 @@ const EPS_Z: f64 = 1e-7;
 /// Klíč bodu vrstevnice = hrana TIN (seřazené indexy vrcholů).
 type Hrana = (usize, usize);
 
+/// Úseky vrstevnic v jednom trojúhelníku – pro náhled změny před zápisem.
+pub fn v_trojuhelniku(t: [[f64; 3]; 3], interval: f64) -> Vec<[[f64; 3]; 2]> {
+    let (lo, hi) = (t[0][2].min(t[1][2]).min(t[2][2]), t[0][2].max(t[1][2]).max(t[2][2]));
+    if interval <= 0.0 || (hi - lo) / interval > 200.0 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for k in (lo / interval).ceil() as i64..=(hi / interval).floor() as i64 {
+        let z = k as f64 * interval + EPS_Z;
+        let mut b = Vec::with_capacity(2);
+        for (p, q) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            if (p[2] < z) != (q[2] < z) {
+                let s = (z - p[2]) / (q[2] - p[2]);
+                b.push([p[0] + (q[0] - p[0]) * s, p[1] + (q[1] - p[1]) * s, z]);
+            }
+        }
+        if let [a, b] = b[..] {
+            out.push([a, b]);
+        }
+    }
+    out
+}
+
 pub fn vrstevnice(povrch: &Povrch, nastaveni: &NastaveniVrstevnic) -> Vec<Vrstevnice> {
     assert!(nastaveni.interval > 0.0, "interval vrstevnic musí být kladný");
     let stat = povrch.statistika();

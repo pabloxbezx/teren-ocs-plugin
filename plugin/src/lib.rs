@@ -316,7 +316,8 @@ impl CadModule for TerenModule {
                 RibbonGroup {
                     title: tr("Úpravy trojúhelníků", "Triangle edits"),
                     tools: vec![
-                        RibbonItem::LargeTool(tool("TER_OTOCIT", tr("Otočit hranu", "Swap edge"), ikona!("ter_otocit_hranu"))),
+                        RibbonItem::LargeTool(tool("TER_UPRAVIT", tr("Upravit povrch", "Edit surface"), ikona!("ter_upravit"))),
+                        RibbonItem::LabeledTool(tool("TER_OTOCIT", tr("Otočit hranu", "Swap edge"), ikona!("ter_otocit_hranu"))),
                         RibbonItem::LabeledTool(tool("TER_PRIDAT_HRANU", tr("Přidat hranu", "Add edge"), ikona!("ter_zlomova_hrana"))),
                         RibbonItem::LabeledTool(tool("TER_SMAZAT_HRANU", tr("Smazat hranu", "Delete edge"), ikona!("ter_smazat_hranu"))),
                         RibbonItem::LabeledTool(tool("TER_SMAZAT_TROJ", tr("Smazat trojúhelník", "Delete triangle"), ikona!("ter_smazat_troj"))),
@@ -454,7 +455,10 @@ fn spust_editaci(host: &mut dyn HostApi, druh: DruhEditace) {
         Err(e) => return host.push_error(&trf!("Terén: {}", "Terén: {}", e)),
     };
     host.push_info(&trf!("Terén: úpravy povrchu „{}“ – každý klik se hned projeví ve výkrese, Enter = konec.", "Terén: editing surface \"{}\" – each click applies immediately in the drawing, Enter = finish.", z.jmeno));
-    spust(host, Box::new(interaktivni::EditacePovrchu::new(z, def, povrch, druh)));
+    let interval = styly::styl_povrchu(&doc, &z.styl).interval.map_or(z.interval, |i| i.0);
+    let mut e = interaktivni::EditacePovrchu::new(z, def, povrch, druh);
+    e.interval = interval;
+    spust(host, Box::new(e));
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -470,6 +474,7 @@ const POPISY_NASTROJU: &[(&str, &str, &str)] = &[
     ("TER_PRIDAT_SPOJNICI", "Přidat spojnici – vybrané 3D křivky se stanou lomovými hranami aktivního povrchu.", "nejdřív vyberte čáry, pak klikněte"),
     ("TER_HRANICE", "Hranice – vybraná uzavřená křivka ořízne aktivní povrch.", "nejdřív vyberte křivku, pak klikněte"),
     ("TER_DIRA", "Díra – uvnitř vybrané uzavřené křivky se povrch vynechá.", "nejdřív vyberte křivku, pak klikněte"),
+    ("TER_UPRAVIT", "Upravit povrch – jeden nástroj na běžné úpravy: u bodu změní výšku, u hrany ji otočí; nová hrana a vrstevnice se ukážou ještě před kliknutím.", "klikejte na body a hrany · Enter = konec"),
     ("TER_OTOCIT", "Otočit hranu – prohodí společnou hranu dvou trojúhelníků aktivního povrchu.", "klikejte na hrany · Enter = konec"),
     ("TER_PRIDAT_HRANU", "Přidat hranu – vynutí hranu mezi dvěma vrcholy aktivního povrchu.", "klikněte na dva vrcholy · Enter = konec"),
     ("TER_SMAZAT_HRANU", "Smazat hranu – odstraní hranu na okraji povrchu (zúží povrch).", "klikejte na hrany · Enter = konec"),
@@ -1247,6 +1252,7 @@ impl TerenPlugin {
             "TER_HRANICE" => prirad_vyber(host, DruhCary::Hranice),
             "TER_DIRA" => prirad_vyber(host, DruhCary::Dira),
             "TER_ODEBRAT_Z_POVRCHU" => odebrat_z_povrchu(host),
+            "TER_UPRAVIT" => spust_editaci(host, DruhEditace::Upravit),
             "TER_OTOCIT" => spust_editaci(host, DruhEditace::OtocitHranu),
             "TER_PRIDAT_HRANU" => spust_editaci(host, DruhEditace::PridatHranu),
             "TER_SMAZAT_HRANU" => spust_editaci(host, DruhEditace::SmazatHranu),

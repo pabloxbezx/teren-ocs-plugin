@@ -67,7 +67,7 @@ const TEMATA: &[Tema] = &[
         oddil: "Postupy",
         nazev: "Úprava trojúhelníků",
         text: &[
-            "Nástroje Otočit hranu, Přidat hranu, Smazat hranu, Smazat trojúhelník, Přidat bod a Odebrat bod pracují s aktivním povrchem. Klikejte do výkresu, změna se projeví hned; Enter nebo Esc nástroj ukončí.",
+            "Upravit povrch zvládne nejběžnější úpravy jedním nástrojem: klik na bod změní výšku, klik na hranu ji otočí. Nástroje Otočit hranu, Přidat hranu, Smazat hranu, Smazat trojúhelník, Přidat bod a Odebrat bod pracují s aktivním povrchem. Klikejte do výkresu, změna se projeví hned; Enter nebo Esc nástroj ukončí.",
             "Každá úprava se uloží k povrchu (strom › povrch › Úpravy trojúhelníků). Tam ji můžete ukázat, vypnout nebo smazat.",
             "Hranu, kterou drží spojnice, nejde otočit ani smazat. Bod, který je vrcholem spojnice, zůstane v povrchu, i když ho odeberete – nejdřív upravte spojnici.",
         ],

@@ -137,6 +137,8 @@ impl InteractiveCommand for SpojnicePresBody {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum DruhEditace {
+    /// Podle místa kurzoru: u vrcholu výška, jinak otočení hrany.
+    Upravit,
     OtocitHranu,
     SmazatTrojuhelnik,
     PridatBod,
@@ -156,11 +158,58 @@ pub struct EditacePovrchu {
     pub prvni: Option<usize>,
     /// Přidání bodu: poloha čeká na výšku z okna.
     pub ceka_vysku: Option<[f64; 2]>,
+    /// Interval vrstevnic pro náhled.
+    pub interval: f64,
+    /// Náhled otočení naposledy najeté hrany (počítá se jednou na hranu).
+    otoceni: Option<((usize, usize), Result<Vec<[usize; 3]>, &'static str>)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Cil {
+    Vrchol(usize),
+    Hrana(usize, usize),
 }
 
 impl EditacePovrchu {
     pub fn new(zaznam: ZaznamPovrchu, definice: Definice, povrch: Povrch, druh: DruhEditace) -> Self {
-        Self { zaznam, definice, povrch, druh, nove: Vec::new(), zprava: String::new(), prvni: None, ceka_vysku: None }
+        let interval = zaznam.interval;
+        Self { zaznam, definice, povrch, druh, nove: Vec::new(), zprava: String::new(), prvni: None, ceka_vysku: None, interval, otoceni: None }
+    }
+
+    /// Co upraví klik na tomto místě. Meze jsou podle délky nejbližší hrany,
+    /// takže nezávisí na velikosti povrchu.
+    fn cil(&self, x: f64, y: f64) -> Option<Cil> {
+        let ((a, b), d) = self.povrch.nejblizsi_hrana(x, y)?;
+        let (ga, gb) = (self.povrch.globalni(a), self.povrch.globalni(b));
+        let l = (ga.0 - gb.0).hypot(ga.1 - gb.1);
+        let (da, db) = ((ga.0 - x).hypot(ga.1 - y), (gb.0 - x).hypot(gb.1 - y));
+        if da.min(db) <= 0.2 * l {
+            Some(Cil::Vrchol(if da <= db { a } else { b }))
+        } else {
+            (d <= 0.3 * l).then_some(Cil::Hrana(a, b))
+        }
+    }
+
+    fn nahled_otoceni(&mut self, a: usize, b: usize) -> Result<Vec<[usize; 3]>, &'static str> {
+        if self.otoceni.as_ref().is_none_or(|o| o.0 != (a, b)) {
+            let mut p = self.povrch.clone();
+            let r = p.otoc_hranu(a, b).map(|()| p.trojuhelniky.iter().zip(&self.povrch.trojuhelniky).filter(|(n, d)| n != d).map(|(n, _)| *n).collect());
+            self.otoceni = Some(((a, b), r));
+        }
+        self.otoceni.as_ref().map_or(Ok(Vec::new()), |o| o.1.clone())
+    }
+
+    fn otoc(&mut self, a: usize, b: usize) -> Option<EntityType> {
+        match self.povrch.clone().otoc_hranu(a, b) {
+            Ok(()) => {
+                let (ga, gb) = (self.povrch.globalni(a), self.povrch.globalni(b));
+                self.pouzij(Editace::OtocitHranu([ga.0, ga.1], [gb.0, gb.1]))
+            }
+            Err(duvod) => {
+                self.zprava = trf!("Hranu nejde otočit – {}", "The edge cannot be swapped – {}", duvod);
+                None
+            }
+        }
     }
 
     /// Použije úpravu: přepočte náhled a vrátí značku k uložení do výkresu.
@@ -172,6 +221,7 @@ impl EditacePovrchu {
         match Povrch::z_definice(&def, 0.001) {
             Ok(p) => {
                 self.povrch = p;
+                self.otoceni = None;
                 self.zprava = trf!("✔ {} (celkem {})", "✔ {} (total {})", e.popis(), self.nove.len() + 1);
                 let z = self.znacka(&e);
                 self.nove.push(e);
@@ -217,6 +267,7 @@ impl EditacePovrchu {
 impl InteractiveCommand for EditacePovrchu {
     fn prompt(&self) -> String {
         let pokyn = match self.druh {
+            DruhEditace::Upravit => tr("Upravit povrch – klikněte na bod (výška) nebo na hranu (otočení)", "Edit surface – click a point (elevation) or an edge (swap)"),
             DruhEditace::OtocitHranu => tr("Otočit hranu – klikněte na hranu", "Swap edge – click an edge"),
             DruhEditace::SmazatTrojuhelnik => tr("Smazat trojúhelník – klikněte do trojúhelníku", "Delete triangle – click inside a triangle"),
             DruhEditace::PridatBod => tr("Přidat bod – klikněte nebo zadejte x,y,z", "Add point – click or enter x,y,z"),
@@ -237,17 +288,35 @@ impl InteractiveCommand for EditacePovrchu {
         let (x, y) = (pt[0], pt[1]);
         let r = velikost_znacky(&self.povrch) * 3.0;
         match self.druh {
-            DruhEditace::OtocitHranu => match self.povrch.nejblizsi_hrana(x, y) {
-                Some(((a, b), d)) if d <= r * 2.0 => {
-                    let mut zkouska = self.povrch.clone();
-                    match zkouska.otoc_hranu(a, b) {
-                        Ok(()) => {
-                            let (ga, gb) = (self.povrch.globalni(a), self.povrch.globalni(b));
-                            ulozit = self.pouzij(Editace::OtocitHranu([ga.0, ga.1], [gb.0, gb.1]));
-                        }
-                        Err(duvod) => self.zprava = trf!("Hranu nejde otočit – {}", "The edge cannot be swapped – {}", duvod),
-                    }
+            DruhEditace::Upravit => match self.cil(x, y) {
+                Some(Cil::Vrchol(i)) => {
+                    let (gx, gy, gz) = self.povrch.globalni(i);
+                    self.ceka_vysku = Some([gx, gy]);
+                    let radek = |c: DialogControl| DialogRow { controls: vec![c], align_h: None, align_v: None };
+                    spravce::ukaz_dialog(DialogDef {
+                        title: tr("Výška bodu povrchu", "Surface point elevation").into(),
+                        rows: vec![
+                            radek(DialogControl::InfoText { text: trf!("Y {:.2}   X {:.2}   (dosud {:.2} m)", "Y {:.2}   X {:.2}   (now {:.2} m)", -gx, -gy, gz), align_h: None }),
+                            radek(DialogControl::Number {
+                                id: "z".into(),
+                                label: tr("Výška Z [m]", "Elevation Z [m]").into(),
+                                default: (gz * 1000.0).round() / 1000.0,
+                                min: None,
+                                max: None,
+                                step: Some(0.01),
+                            }),
+                        ],
+                        submit_label: tr("Použít", "Apply").into(),
+                        cancel_label: tr("Zrušit", "Cancel").into(),
+                        width: Some(340.0),
+                        ..DialogDef::new("")
+                    });
                 }
+                Some(Cil::Hrana(a, b)) => ulozit = self.otoc(a, b),
+                None => self.zprava = trf!("Tady není bod ani hrana povrchu „{}“", "No point or edge of surface \"{}\" here", self.zaznam.jmeno),
+            },
+            DruhEditace::OtocitHranu => match self.povrch.nejblizsi_hrana(x, y) {
+                Some(((a, b), d)) if d <= r * 2.0 => ulozit = self.otoc(a, b),
                 _ => self.zprava = trf!("Tady není hrana povrchu „{}“ – klikněte blíž k čáře trojúhelníku (hrany ukáže styl Trojúhelníky)", "No edge of surface \"{}\" here – click closer to a triangle line (the Triangles style shows the edges)", self.zaznam.jmeno),
             },
             DruhEditace::SmazatTrojuhelnik => {
@@ -325,13 +394,19 @@ impl InteractiveCommand for EditacePovrchu {
         if let DialogResponse::Submitted(h) = odpoved {
             if let Some(DialogValue::Number(z)) = h.get("z") {
                 if z.is_finite() {
-                    if let Some(e) = self.pouzij(Editace::PridatBod([x, y, *z])) {
+                    // u vrcholu se mění jen výška, síť kolem zůstane
+                    let vyska = self.druh == DruhEditace::Upravit;
+                    let e = if vyska { Editace::VlozitBod([x, y, *z]) } else { Editace::PridatBod([x, y, *z]) };
+                    if let Some(e) = self.pouzij(e) {
+                        if vyska {
+                            self.zprava = trf!("✔ výška bodu {:.2} (celkem {})", "✔ point elevation {:.2} (total {})", z, self.nove.len());
+                        }
                         return CommandStep::Commit(e);
                     }
                 }
             }
         } else {
-            self.zprava = tr("Bod nevložen", "Point not inserted").into();
+            self.zprava = if self.druh == DruhEditace::Upravit { tr("Výška beze změny", "Elevation unchanged") } else { tr("Bod nevložen", "Point not inserted") }.into();
         }
         CommandStep::NeedPoint
     }
@@ -339,6 +414,12 @@ impl InteractiveCommand for EditacePovrchu {
     fn on_cursor_move(&mut self, pt: [f64; 3]) -> Vec<PreviewWire> {
         let (x, y) = (pt[0], pt[1]);
         let r = velikost_znacky(&self.povrch);
+        let cil = if self.druh == DruhEditace::Upravit { self.cil(x, y) } else { None };
+        let otoceni = match cil {
+            Some(Cil::Hrana(a, b)) => Some((a, b, self.nahled_otoceni(a, b))),
+            _ => None,
+        };
+        let interval = self.interval;
         let p = &self.povrch;
         let g = |i: usize| {
             let (a, b, c) = p.globalni(i);
@@ -357,6 +438,22 @@ impl InteractiveCommand for EditacePovrchu {
             }
         }
         match self.druh {
+            DruhEditace::Upravit => {
+                if let Some(Cil::Vrchol(i)) = cil {
+                    w.push(PreviewWire::circle(g(i), r, Some(ZLUTA)));
+                }
+                if let Some((a, b, nove)) = otoceni {
+                    w.push(PreviewWire::line(g(a), g(b), Some(if nove.is_ok() { ZLUTA } else { CERVENA })));
+                    for t in nove.unwrap_or_default() {
+                        if let [q1, q2] = t.iter().filter(|&&k| k != a && k != b).copied().collect::<Vec<_>>()[..] {
+                            w.push(PreviewWire::line(g(q1), g(q2), Some(ZELENA)));
+                        }
+                        for [u, v] in teren::vrstevnice::v_trojuhelniku(t.map(g), interval) {
+                            w.push(PreviewWire::line(u, v, Some(ZELENA)));
+                        }
+                    }
+                }
+            }
             DruhEditace::OtocitHranu => {
                 if let Some(((a, b), d)) = p.nejblizsi_hrana(x, y) {
                     if d <= r * 6.0 {
@@ -785,5 +882,70 @@ impl InteractiveCommand for NovyBod {
             spravce::Podminka::Skupina(s.id.clone()),
         ));
         CommandStep::CommitManyAndEnd(ent)
+    }
+}
+
+#[cfg(test)]
+mod testy {
+    use super::*;
+
+    fn nastroj() -> EditacePovrchu {
+        let mut body = Vec::new();
+        for i in 0..6 {
+            for j in 0..6 {
+                let (x, y) = (i as f64 * 5.0 + ((i * 7 + j * 3) as f64).sin(), j as f64 * 5.0 + ((i * 5 + j * 11) as f64).cos());
+                body.push(Bod { cislo: String::new(), x: -823_000.0 + x, y: -1_070_000.0 + y, z: 300.0 + 0.2 * x + (y / 6.0).sin(), popis: String::new() });
+            }
+        }
+        let def = Definice { body, ..Default::default() };
+        let p = Povrch::z_definice(&def, 0.001).unwrap();
+        spravce::zaznam_akci::zapni();
+        let mut e = EditacePovrchu::new(ZaznamPovrchu::novy("st".into(), "st".into(), false), def, p, DruhEditace::Upravit);
+        e.interval = 0.5;
+        e
+    }
+
+    /// Vnitřní hrana, kterou jde otočit.
+    fn hrana(e: &EditacePovrchu) -> (usize, usize) {
+        let p = &e.povrch;
+        p.trojuhelniky.iter().flat_map(|t| [(t[0], t[1]), (t[1], t[2])]).map(|(a, b)| (a.min(b), a.max(b))).find(|&(a, b)| p.clone().otoc_hranu(a, b).is_ok()).unwrap()
+    }
+
+    #[test]
+    fn upravit_u_hrany_otaci_a_nahled_ukaze_vysledek() {
+        let mut e = nastroj();
+        let (a, b) = hrana(&e);
+        let (ga, gb) = (e.povrch.globalni(a), e.povrch.globalni(b));
+        let m = [(ga.0 + gb.0) / 2.0, (ga.1 + gb.1) / 2.0, 0.0];
+        assert_eq!(e.cil(m[0], m[1]), Some(Cil::Hrana(a, b)));
+        assert!(e.on_cursor_move(m).iter().any(|w| w.color() == Some(ZELENA)), "nová hrana v náhledu");
+        let mut cekam = e.povrch.clone();
+        cekam.otoc_hranu(a, b).unwrap();
+        assert!(matches!(e.on_point(m), CommandStep::Commit(EntityType::Line(_))));
+        let mn = |p: &Povrch| p.trojuhelniky.iter().map(|t| { let mut t = *t; t.sort_unstable(); t }).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(mn(&e.povrch), mn(&cekam));
+    }
+
+    #[test]
+    fn upravit_u_vrcholu_zmeni_jen_vysku() {
+        let mut e = nastroj();
+        let i = 14;
+        let g = e.povrch.globalni(i);
+        assert_eq!(e.cil(g.0 + 0.3, g.1), Some(Cil::Vrchol(i)));
+        let pred = e.povrch.trojuhelniky.clone();
+        e.ceka_vysku = Some([g.0, g.1]);
+        let h = std::collections::HashMap::from([("z".to_string(), DialogValue::Number(g.2 + 1.25))]);
+        assert!(matches!(e.on_dialog_response(DialogResponse::Submitted(h)), CommandStep::Commit(EntityType::Point(_))));
+        assert!((e.povrch.vyska(g.0, g.1).unwrap() - g.2 - 1.25).abs() < 1e-6);
+        assert_eq!(e.povrch.trojuhelniky, pred, "síť se nemění");
+        assert!(matches!(e.nove[..], [Editace::VlozitBod(_)]));
+    }
+
+    #[test]
+    fn upravit_mimo_povrch_nic_neudela() {
+        let mut e = nastroj();
+        assert_eq!(e.cil(-822_900.0, -1_069_900.0), None);
+        assert!(matches!(e.on_point([-822_900.0, -1_069_900.0, 0.0]), CommandStep::NeedPoint));
+        assert!(e.nove.is_empty());
     }
 }
