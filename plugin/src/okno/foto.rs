@@ -51,6 +51,7 @@ impl Foto {
             ("24_styl_trasy", Uzel::StylTrasy("SITUACE_500".into())),
             ("30_upravy_3d", Uzel::Vykres),
             ("31_upravy_3d_ukazat", Uzel::Vykres),
+            ("32_rez_3d", Uzel::Vykres),
         ];
         let zalozka = |n: &str| if n.contains("popis") { 1 } else if n.contains("pouziti") { 2 } else { 0 };
         let kroky = kroky.into_iter().map(|(n, u)| (n, u, zalozka(n))).collect();
@@ -66,6 +67,11 @@ impl Okno {
         self.rezim = super::Rezim::Pohled3D;
         self.pohled.otevri(vec!["st".into()]);
         self.pohled.upravy.zap = true;
+        if jmeno.contains("rez") {
+            if let Some(s) = crate::spravce::stav().site3d.first() {
+                self.pohled.upravy.ukazkovy_rez(s);
+            }
+        }
         if jmeno.ends_with("ukazat") {
             let stav = crate::spravce::stav();
             if let Some((s, n)) = stav.site3d.first().and_then(|s| Some((s, s.nalezy.first()?))) {

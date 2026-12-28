@@ -234,6 +234,13 @@ impl Okno {
                 });
             }
         }
+        if self.pohled.upravy.zap && self.pohled.upravy.rez.is_some() {
+            if let Some(s) = stav.site3d.iter().find(|s| self.pohled.povrchy.contains(&s.id)) {
+                egui::Panel::bottom("p3d_rez").default_size(190.0).resizable(true).show(ui, |ui| {
+                    self.pohled.upravy.panel_rezu(ui, stav, s);
+                });
+            }
+        }
         egui::CentralPanel::default_margins().show(ui, |ui| {
             self.kresli_3d(ui, stav);
         });
@@ -248,8 +255,7 @@ impl Okno {
             .clicked()
         {
             p.upravy.zap = !p.upravy.zap;
-            p.upravy.cil = None;
-            p.upravy.tah = None;
+            p.upravy.nastav_nastroj(Default::default());
         }
         ui.add_space(6.0);
         ui.label(RichText::new(tr("POVRCHY", "SURFACES")).small().strong().color(SEDA));
@@ -436,14 +442,21 @@ impl Okno {
         let prostredni = resp.dragged_by(PointerButton::Middle);
         let cp0 = p.pitch.cos().max(0.2);
         let upravuji = p.upravy.zap && !stav.pracuji;
-        if upravuji && resp.drag_started_by(PointerButton::Primary) {
+        let nastroj = if p.upravy.zap { p.upravy.nastroj } else { upravy3d::Nastroj::Vyber };
+        let kresli = nastroj != upravy3d::Nastroj::Vyber;
+        let kreslim = kresli && upravuji && resp.dragged_by(PointerButton::Primary);
+        if kresli && !resp.dragged_by(PointerButton::Primary) && !resp.drag_stopped_by(PointerButton::Primary) {
+            p.upravy.kresleni = None;
+            p.upravy.novy_rez = None;
+        }
+        if upravuji && !kresli && resp.drag_started_by(PointerButton::Primary) {
             // táhnout jde jen předem vybraný bod, jinak levé tlačítko otáčí jako vždy
             if let Some(upravy3d::Cil::Vrchol(i)) = p.upravy.cil.filter(|c| p.upravy.vybrany_index(site[0]).map(upravy3d::Cil::Vrchol) == Some(*c)) {
                 let z = site[0].vrcholy[i][2];
-                p.upravy.tah = Some(upravy3d::Tah { vrchol: i, z0: z, z });
+                p.upravy.tah = Some(upravy3d::Tah { vrchol: i, z0: z, z, v_rezu: false });
             }
         }
-        if let Some(mut t) = p.upravy.tah {
+        if let Some(mut t) = p.upravy.tah.filter(|t| !t.v_rezu) {
             if resp.dragged_by(PointerButton::Primary) && t.vrchol < site[0].vrcholy.len() {
                 t.z -= resp.drag_delta().y / (zaklad * p.zoom * ex * cp0);
                 p.upravy.tah = Some(t);
@@ -459,7 +472,7 @@ impl Okno {
                 }
             }
         }
-        let rotace = (prostredni && !mods.ctrl && !mods.shift) || (resp.dragged_by(PointerButton::Primary) && p.upravy.tah.is_none());
+        let rotace = (prostredni && !mods.ctrl && !mods.shift) || (resp.dragged_by(PointerButton::Primary) && p.upravy.tah.is_none() && !kresli);
         let posun = resp.dragged_by(PointerButton::Secondary) || (prostredni && mods.ctrl);
         let zoom_tazenim = prostredni && mods.shift && !mods.ctrl;
         if resp.drag_started() {
@@ -568,7 +581,7 @@ impl Okno {
             l.map(|x| x / n)
         };
         let rozsah_z = (zmax - zmin).max(0.01) as f32;
-        let hrany = p.hrany && !(tahne && site.iter().map(|s| s.troj.len()).sum::<usize>() > 30_000);
+        let hrany = p.hrany && !(tahne && !kreslim && site.iter().map(|s| s.troj.len()).sum::<usize>() > 30_000);
 
         let barvy3d = nastaveni::akt().barvy_3d;
         let mut najeto: Option<[f64; 3]> = None;
@@ -633,7 +646,7 @@ impl Okno {
             }
             painter.add(egui::Shape::mesh(m));
             // výška pod kurzorem (nejbližší trojúhelník první povrchu)
-            if poradi == 0 && !tahne {
+            if poradi == 0 && (!tahne || kreslim) {
                 if let Some(mp) = mys {
                     for &(_, i) in tri.iter().rev() {
                         let t = s.troj[i];
@@ -691,13 +704,75 @@ impl Okno {
                         painter.circle_filled(pv[i].0, 4.5, MODRA);
                     }
                     if !ui.input(|i| i.pointer.any_down()) {
-                        p.upravy.cil = mys.filter(|_| upravuji).and_then(|m| upravy3d::najdi_cil(&pv, &s.troj, m));
+                        p.upravy.cil = mys.filter(|_| upravuji).and_then(|m| upravy3d::najdi_cil(&pv, &s.troj, m)).filter(|c| !kresli || matches!(c, upravy3d::Cil::Vrchol(_)));
+                    }
+                    let na_povrchu = |q: [f64; 3]| proj([(q[0] - s.pocatek.0) as f32, (q[1] - s.pocatek.1) as f32, q[2] as f32]).0;
+                    // kreslení hrany a řezu tahem
+                    if kresli && upravuji {
+                        let od = ui.input(|i| i.pointer.press_origin());
+                        let m = resp.interact_pointer_pos();
+                        match nastroj {
+                            upravy3d::Nastroj::Hrana => {
+                                if let (true, Some(od), Some(m)) = (kreslim, od.or(m), m) {
+                                    p.upravy.kresli_hranu(s, &pv, od, m);
+                                }
+                                if resp.drag_stopped_by(PointerButton::Primary) {
+                                    p.upravy.dokonci_hranu(stav, s);
+                                }
+                            }
+                            _ => {
+                                // konce řezu se chytají bodů
+                                let vrchol = |m: Option<Pos2>| match m.and_then(|m| upravy3d::najdi_cil(&pv, &s.troj, m)) {
+                                    Some(upravy3d::Cil::Vrchol(i)) => Some(s.povrch.globalni(i)).map(|g| [g.0, g.1]),
+                                    _ => None,
+                                };
+                                if kreslim {
+                                    let zacatek = p.upravy.novy_rez.map(|r| r.0).or_else(|| vrchol(od)).or(p.pod_kurzorem.map(|q| [q[0] as f64 + s.pocatek.0, q[1] as f64 + s.pocatek.1]));
+                                    let konec = vrchol(m).or(najeto.map(|q| [q[0], q[1]])).or(p.upravy.novy_rez.map(|r| r.1));
+                                    if let (Some(a), Some(b)) = (zacatek, konec) {
+                                        p.upravy.novy_rez = Some((a, b));
+                                    }
+                                }
+                                if resp.drag_stopped_by(PointerButton::Primary) {
+                                    p.upravy.dokonci_rez();
+                                }
+                            }
+                        }
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+                    }
+                    if let Some((a, b)) = p.upravy.novy_rez.or(p.upravy.rez.as_ref().map(|r| (r.a, r.b))) {
+                        let l = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-9);
+                        for u in s.povrch.rez(a, b) {
+                            let q = u.map(|[t, z]| na_povrchu([a[0] + (b[0] - a[0]) * t / l, a[1] + (b[1] - a[1]) * t / l, z]));
+                            painter.line_segment(q, Stroke::new(2.5, Color32::from_rgb(255, 210, 80)));
+                        }
+                    }
+                    if let Some(q) = p.upravy.kurzor_rezu {
+                        painter.circle_filled(na_povrchu(q), 5.0, Color32::from_rgb(255, 210, 80));
+                    }
+                    if let Some(i) = p.upravy.najety.filter(|i| *i < pv.len()) {
+                        painter.circle_stroke(pv[i].0, 9.0, Stroke::new(2.5, MODRA));
                     }
                     let nahled = |t: [[f32; 3]; 3]| {
                         for u in upravy3d::vrstevnice_v(t, s.interval as f32) {
                             painter.line_segment(u.map(|v| proj(v).0), Stroke::new(1.6, NOVA));
                         }
                     };
+                    if let Some(k) = &p.upravy.kresleni {
+                        for (n, _) in k.povrch.trojuhelniky.iter().zip(&s.povrch.trojuhelniky).filter(|(n, d)| n != d) {
+                            for (u, v) in [(n[0], n[1]), (n[1], n[2]), (n[2], n[0])] {
+                                painter.line_segment([pv[u].0, pv[v].0], Stroke::new(1.0, Color32::from_rgba_unmultiplied(93, 202, 165, 140)));
+                            }
+                            nahled(n.map(|k| vrcholy[k]));
+                        }
+                        for (i, w) in k.retez.windows(2).enumerate() {
+                            let c = if k.chybne.iter().any(|c| c.0 == i) { CERVENA } else { Color32::from_rgb(255, 210, 80) };
+                            painter.line_segment([pv[w[0]].0, pv[w[1]].0], Stroke::new(4.0, c));
+                        }
+                        for &i in &k.retez {
+                            painter.circle_filled(pv[i].0, 4.5, Color32::from_rgb(255, 210, 80));
+                        }
+                    }
                     if let Some((i, _)) = posun_vrcholu {
                         for t in s.troj.iter().filter(|t| t.contains(&(i as u32))) {
                             nahled(t.map(|k| vrcholy[k as usize]));
@@ -707,7 +782,7 @@ impl Okno {
                         Some(upravy3d::Cil::Vrchol(i)) if i < pv.len() && (upravuji || p.upravy.tah.is_some()) => {
                             painter.circle_stroke(pv[i].0, 8.0, Stroke::new(2.5, MODRA));
                             let vybrany = p.upravy.tah.is_some() || p.upravy.vybrany_index(s) == Some(i);
-                            ui.ctx().set_cursor_icon(if vybrany { egui::CursorIcon::ResizeVertical } else { egui::CursorIcon::PointingHand });
+                            ui.ctx().set_cursor_icon(if kresli { egui::CursorIcon::Crosshair } else if vybrany { egui::CursorIcon::ResizeVertical } else { egui::CursorIcon::PointingHand });
                         }
                         Some(upravy3d::Cil::Hrana(a, b)) if a.max(b) < pv.len() && upravuji && !tahne => {
                             let nove = upravy3d::po_otoceni(s, a, b);
@@ -725,7 +800,7 @@ impl Okno {
                         }
                         _ => {}
                     }
-                    if let Some(t) = p.upravy.tah.filter(|t| t.vrchol < pv.len()) {
+                    if let Some(t) = p.upravy.tah.filter(|t| t.vrchol < pv.len() && !t.v_rezu) {
                         let q = pv[t.vrchol].0;
                         painter.line_segment([proj(s.vrcholy[t.vrchol]).0, q], Stroke::new(1.5, MODRA));
                         let d = (t.z - t.z0) as f64;
@@ -736,7 +811,7 @@ impl Okno {
                         painter.galley(r.min + Vec2::splat(4.0), g, Color32::WHITE);
                     }
                     let u_kompasu = mys.is_some_and(|m| m.distance(rect.left_bottom() + Vec2::new(44.0, -44.0)) < 42.0);
-                    if upravuji && resp.clicked() && !u_kompasu {
+                    if upravuji && !kresli && resp.clicked() && !u_kompasu {
                         p.upravy.klik(stav, s);
                     }
                 }
@@ -764,7 +839,7 @@ impl Okno {
             p.pod_kurzorem = mistni;
         }
         // bod otáčení
-        if let (Some(pv), true) = (p.pivot, tahne && !posun && p.upravy.tah.is_none()) {
+        if let (Some(pv), true) = (p.pivot, tahne && !posun && p.upravy.tah.is_none() && !kreslim) {
             let q = proj(pv).0;
             painter.circle_stroke(q, 5.0, Stroke::new(1.5, Color32::from_rgb(255, 210, 80)));
             painter.line_segment([q - Vec2::new(9.0, 0.0), q + Vec2::new(9.0, 0.0)], Stroke::new(1.2, Color32::from_rgb(255, 210, 80)));

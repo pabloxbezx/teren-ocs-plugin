@@ -6,9 +6,9 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use egui::Pos2;
+use egui::{Pos2, Stroke};
 use teren::kontrola_povrchu::{DruhNalezu, Nalez};
-use teren::povrch::Editace;
+use teren::povrch::{Editace, Povrch};
 use teren::trf;
 
 use super::*;
@@ -22,12 +22,43 @@ pub(super) enum Cil {
     Hrana(usize, usize),
 }
 
+/// Co dělá tažení levým tlačítkem.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub(super) enum Nastroj {
+    /// Otáčí pohled; klik vybírá bod nebo otáčí hranu.
+    #[default]
+    Vyber,
+    /// Kreslí hranu přes body.
+    Hrana,
+    /// Natáhne čáru řezu.
+    Rez,
+}
+
+/// Hrana kreslená tahem.
+pub(super) struct Kresleni {
+    pub retez: Vec<usize>,
+    /// Úseky (podle pořadí v řetězu), které vést nejde, a proč.
+    pub chybne: Vec<(usize, &'static str)>,
+    posledni: Pos2,
+    /// Povrch s dosud nakreslenou hranou.
+    pub povrch: Povrch,
+}
+
+pub(super) struct Rez {
+    pub a: [f64; 2],
+    pub b: [f64; 2],
+    /// Rozsah výšek na obrazovce; při tažení bodu stojí.
+    rozsah: Option<(f64, f64)>,
+}
+
 /// Tažený vrchol.
 #[derive(Clone, Copy)]
 pub(super) struct Tah {
     pub vrchol: usize,
     pub z0: f32,
     pub z: f32,
+    /// Táhne se v řezu, ne v pohledu 3D.
+    pub v_rezu: bool,
 }
 
 #[derive(Default)]
@@ -48,6 +79,25 @@ pub(super) struct Upravy3D {
     /// Vlastní úpravy: povrch, počet úprav před a po.
     historie: Vec<(String, usize, usize)>,
     pub zprava: String,
+    pub nastroj: Nastroj,
+    pub kresleni: Option<Kresleni>,
+    pub rez: Option<Rez>,
+    /// Právě natahovaný řez.
+    pub novy_rez: Option<([f64; 2], [f64; 2])>,
+    /// Povrch před poslední úpravou (id, povrch) – šedá čára v řezu.
+    pred: Option<(String, Arc<Povrch>)>,
+    /// Vrchol a místo řezu pod kurzorem – ukážou se i ve 3D.
+    pub najety: Option<usize>,
+    pub kurzor_rezu: Option<[f64; 3]>,
+}
+
+/// Viditelný vrchol nejblíž místu na obrazovce.
+fn najdi_vrchol(pv: &[(Pos2, f32)], troj: &[[u32; 3]], m: Pos2, r: f32) -> Option<usize> {
+    // z cílů pod kurzorem bere najdi_cil vrchol do 9 bodů, tady jde o větší okolí
+    let mut v: Vec<(f32, usize)> = troj.iter().flatten().map(|&i| (pv[i as usize].0.distance(m), i as usize)).filter(|v| v.0 < r).collect();
+    v.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    v.dedup_by_key(|v| v.1);
+    v.into_iter().take(4).map(|v| v.1).find(|&i| najdi_cil(pv, troj, pv[i].0) == Some(Cil::Vrchol(i)))
 }
 
 /// Nejbližší viditelný vrchol, jinak nejbližší viditelná hrana.
@@ -138,6 +188,7 @@ impl Upravy3D {
     fn posli(&mut self, stav: &StavSpravce, s: &Sit3D, e: Vec<Editace>) {
         let pred = stav.povrchy.iter().find(|p| p.id == s.id).map_or(0, |p| p.upravy.len());
         self.historie.push((s.id.clone(), pred, pred + e.len()));
+        self.pred = Some((s.id.clone(), s.povrch.clone()));
         spravce::posli(Akce::UpravitPovrch(s.id.clone(), e));
     }
 
@@ -151,6 +202,256 @@ impl Upravy3D {
         self.cekam = Some((i, z as f32, Arc::as_ptr(&s.povrch) as usize, Instant::now()));
         self.zprava = trf!("Výška bodu {}", "Point elevation {}", cz(z, 2));
         self.posli(stav, s, vec![Editace::VlozitBod([x, y, z])]);
+    }
+
+    pub fn nastav_nastroj(&mut self, n: Nastroj) {
+        self.nastroj = n;
+        self.kresleni = None;
+        self.novy_rez = None;
+        self.tah = None;
+        self.cil = None;
+    }
+
+    /// Prodlouží kreslenou hranu tahem myši do místa `m`.
+    pub fn kresli_hranu(&mut self, s: &Sit3D, pv: &[(Pos2, f32)], od: Pos2, m: Pos2) {
+        let k = self.kresleni.get_or_insert_with(|| Kresleni { retez: Vec::new(), chybne: Vec::new(), posledni: od, povrch: (*s.povrch).clone() });
+        let kroku = (k.posledni.distance(m) / 5.0).ceil().clamp(1.0, 200.0) as usize;
+        let od = k.posledni;
+        k.posledni = m;
+        let mut zmena = false;
+        for i in 0..=kroku {
+            let q = od + (m - od) * (i as f32 / kroku as f32);
+            let Some(v) = najdi_vrchol(pv, &s.troj, q, 11.0) else { continue };
+            if k.retez.last() == Some(&v) {
+                continue;
+            }
+            // návrat po čáře ji zkrátí
+            match k.retez.iter().position(|&x| x == v) {
+                Some(p) => k.retez.truncate(p + 1),
+                None => k.retez.push(v),
+            }
+            zmena = true;
+        }
+        if zmena {
+            k.povrch = (*s.povrch).clone();
+            k.chybne.clear();
+            for (i, w) in k.retez.windows(2).enumerate() {
+                if let Err(e) = k.povrch.protahni_hranu(w[0], w[1]) {
+                    k.chybne.push((i, e));
+                }
+            }
+        }
+    }
+
+    pub fn dokonci_hranu(&mut self, stav: &StavSpravce, s: &Sit3D) {
+        let Some(k) = self.kresleni.take() else { return };
+        let hrany: Vec<Editace> = k
+            .retez
+            .windows(2)
+            .enumerate()
+            .filter(|(i, w)| !k.chybne.iter().any(|c| c.0 == *i) && !s.povrch.je_povinna(w[0], w[1]))
+            .map(|(_, w)| Editace::PridatHranu(xy(s, w[0]), xy(s, w[1])))
+            .collect();
+        self.zprava = match k.chybne.first() {
+            _ if k.retez.len() < 2 => tr("Hrana musí vést aspoň přes dva body", "The edge must pass through at least two points").into(),
+            Some((_, d)) => trf!("Hrana vedena, vynechané úseky: {} – {}", "Edge drawn, skipped parts: {} – {}", k.chybne.len(), d),
+            None if hrany.is_empty() => tr("Tady už hrana vede", "There already is an edge here").into(),
+            None => trf!("Hrana vedena přes body: {}", "Edge drawn through points: {}", k.retez.len()),
+        };
+        if !hrany.is_empty() {
+            self.posli(stav, s, hrany);
+        }
+    }
+
+    pub fn dokonci_rez(&mut self) {
+        if let Some((a, b)) = self.novy_rez.take() {
+            if (b[0] - a[0]).hypot(b[1] - a[1]) > 0.1 {
+                self.rez = Some(Rez { a, b, rozsah: None });
+                // řez je hotový, dál se zase otáčí pohled
+                self.nastroj = Nastroj::Vyber;
+            }
+        }
+    }
+
+    /// Řez napříč celým povrchem (ukázka a fotky okna).
+    #[cfg(feature = "ukazka")]
+    pub fn ukazkovy_rez(&mut self, s: &Sit3D) {
+        let g: Vec<(f64, f64, f64)> = (0..s.povrch.vrcholy.len()).map(|i| s.povrch.globalni(i)).collect();
+        let m = |f: fn(&(f64, f64, f64)) -> f64| g.iter().map(f).fold((f64::MAX, f64::MIN), |a, v| (a.0.min(v), a.1.max(v)));
+        let (x, y) = (m(|q| q.0), m(|q| q.1));
+        self.rez = Some(Rez { a: [x.0 + 0.1 * (x.1 - x.0), y.0 + 0.7 * (y.1 - y.0)], b: [x.0 + 0.9 * (x.1 - x.0), y.0 + 0.35 * (y.1 - y.0)], rozsah: None });
+    }
+
+    /// Živý řez pod pohledem 3D; body v okolí řezu jde táhnout.
+    pub fn panel_rezu(&mut self, ui: &mut egui::Ui, stav: &StavSpravce, s: &Sit3D) {
+        self.najety = None;
+        self.kurzor_rezu = None;
+        let Some((a, b, rozsah)) = self.rez.as_ref().map(|r| (r.a, r.b, r.rozsah)) else { return };
+        let l = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let (ux, uy) = ((b[0] - a[0]) / l, (b[1] - a[1]) / l);
+        let mut zavrit = false;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(tr("ŘEZ", "SECTION")).small().strong().color(SEDA));
+            ui.label(format!("{} m", cz(l, 1)));
+            ui.label(RichText::new(tr("bod táhněte nahoru a dolů · kolečko posouvá řez do strany", "drag a point up and down · the wheel moves the section sideways")).small().color(SEDA));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| zavrit = ui.small_button(tr("Zavřít řez", "Close section")).clicked());
+        });
+        if zavrit {
+            self.rez = None;
+            return;
+        }
+        let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 0.0, Color32::from_rgb(21, 22, 23));
+
+        // povrch, jak ho právě ukazuje pohled 3D, a stav před změnou
+        let posun = self.posun(s).filter(|p| p.0 < s.povrch.vrcholy.len());
+        let ted = match (&self.kresleni, posun) {
+            (Some(k), _) => k.povrch.rez(a, b),
+            (None, Some((i, z))) => {
+                let mut p = (*s.povrch).clone();
+                p.vrcholy[i].z = z as f64;
+                p.rez(a, b)
+            }
+            _ => s.povrch.rez(a, b),
+        };
+        let stary = if self.kresleni.is_some() || posun.is_some() {
+            s.povrch.rez(a, b)
+        } else {
+            self.pred.as_ref().filter(|p| p.0 == s.id).map_or(Vec::new(), |p| p.1.rez(a, b))
+        };
+        if ted.is_empty() {
+            painter.text(rect.center(), Align2::CENTER_CENTER, tr("Řez neprochází povrchem.", "The section does not cross the surface."), FontId::proportional(13.0), SEDA);
+        }
+        // body do poloviny běžné délky hrany od řezu
+        let (mut soucet, mut n) = (0.0, 0usize);
+        for t in s.povrch.trojuhelniky.iter().step_by(s.povrch.trojuhelniky.len() / 300 + 1) {
+            let (p, q) = (s.povrch.vrcholy[t[0]], s.povrch.vrcholy[t[1]]);
+            soucet += (p.x - q.x).hypot(p.y - q.y);
+            n += 1;
+        }
+        let pas = 0.5 * soucet / n.max(1) as f64;
+        let body: Vec<(usize, f64, f64, f64)> = s
+            .povrch
+            .pouzite_vrcholy()
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| **p)
+            .filter_map(|(i, _)| {
+                let g = s.povrch.globalni(i);
+                let (x, y) = (g.0 - a[0], g.1 - a[1]);
+                let (st, d) = (x * ux + y * uy, (y * ux - x * uy).abs());
+                let z = posun.filter(|p| p.0 == i).map_or(g.2, |p| p.1 as f64);
+                (d <= pas && (0.0..=l).contains(&st)).then_some((i, st, z, d))
+            })
+            .collect();
+
+        let (z0, z1) = match rozsah.filter(|_| self.tah.is_some() || self.kresleni.is_some()) {
+            Some(r) => r,
+            None => {
+                let vysky = || ted.iter().chain(&stary).flatten().map(|u| u[1]).chain(body.iter().map(|b| b.2));
+                let (lo, hi) = (vysky().fold(f64::MAX, f64::min), vysky().fold(f64::MIN, f64::max));
+                if lo > hi {
+                    return;
+                }
+                let okraj = ((hi - lo) * 0.15).max(0.25);
+                (lo - okraj, hi + okraj)
+            }
+        };
+        if let Some(r) = &mut self.rez {
+            r.rozsah = Some((z0, z1));
+        }
+        let plocha = egui::Rect::from_min_max(rect.min + egui::vec2(52.0, 6.0), rect.max - egui::vec2(12.0, 20.0));
+        let (kx, ky) = (plocha.width() as f64 / l, plocha.height() as f64 / (z1 - z0));
+        let na = |st: f64, z: f64| Pos2::new(plocha.left() + (st * kx) as f32, plocha.bottom() - ((z - z0) * ky) as f32);
+        let mrizka = Color32::from_rgb(45, 48, 50);
+        let kz = krok((z1 - z0) / (plocha.height() as f64 / 28.0).max(1.0));
+        for k in (z0 / kz).ceil() as i64..=(z1 / kz).floor() as i64 {
+            let z = k as f64 * kz;
+            painter.line_segment([na(0.0, z), na(l, z)], Stroke::new(1.0, mrizka));
+            painter.text(na(0.0, z) - egui::vec2(6.0, 0.0), Align2::RIGHT_CENTER, cz(z, if kz < 0.1 { 2 } else { 1 }), FontId::proportional(10.0), SEDA);
+        }
+        let ks = krok(l / (plocha.width() as f64 / 80.0).max(1.0));
+        for k in 0..=(l / ks).floor() as i64 {
+            let st = k as f64 * ks;
+            painter.text(na(st, z0) + egui::vec2(0.0, 4.0), Align2::CENTER_TOP, cz(st, if ks < 1.0 { 1 } else { 0 }), FontId::proportional(10.0), SEDA);
+        }
+        painter.text(plocha.right_top(), Align2::RIGHT_TOP, trf!("převýšení ×{}", "exaggeration ×{}", cz(ky / kx, 1)), FontId::proportional(10.0), SEDA);
+        for u in &stary {
+            painter.line_segment([na(u[0][0], u[0][1]), na(u[1][0], u[1][1])], Stroke::new(1.5, Color32::from_gray(110)));
+        }
+        for u in &ted {
+            painter.line_segment([na(u[0][0], u[0][1]), na(u[1][0], u[1][1])], Stroke::new(2.0, ZELENA));
+        }
+
+        // myš: bod pod kurzorem, tažení, kolečko
+        let blizko = |m: Pos2| {
+            body.iter().map(|b| (na(b.1, b.2).distance(m), b.0)).filter(|b| b.0 < 11.0).min_by(|x, y| x.0.total_cmp(&y.0)).map(|b| b.1)
+        };
+        if resp.drag_started_by(egui::PointerButton::Primary) && !stav.pracuji && self.kresleni.is_none() {
+            if let Some(i) = ui.input(|i| i.pointer.press_origin()).and_then(blizko) {
+                let z = s.povrch.vrcholy[i].z as f32;
+                self.tah = Some(Tah { vrchol: i, z0: z, z, v_rezu: true });
+                self.vybrany = Some(xy(s, i));
+                self.vyska = None;
+            }
+        }
+        if let Some(mut t) = self.tah.filter(|t| t.v_rezu) {
+            if resp.dragged_by(egui::PointerButton::Primary) {
+                t.z -= resp.drag_delta().y / ky as f32;
+                self.tah = Some(t);
+            } else {
+                self.tah = None;
+                if resp.drag_stopped_by(egui::PointerButton::Primary) && t.vrchol < s.povrch.vrcholy.len() {
+                    self.nastav_vysku(stav, s, t.vrchol, (t.z as f64 * 100.0).round() / 100.0);
+                }
+            }
+        }
+        self.najety = self.tah.map(|t| t.vrchol).or_else(|| resp.hover_pos().and_then(blizko));
+        if resp.clicked() {
+            if let Some(i) = self.najety {
+                self.vybrany = Some(xy(s, i));
+                self.vyska = None;
+            }
+        }
+        let vybrany = self.vybrany_index(s);
+        for &(i, st, z, d) in &body {
+            let q = na(st, z);
+            // čím dál od řezu, tím slabší
+            let sila = (255.0 - 150.0 * (d / pas)) as u8;
+            painter.circle_filled(q, 3.5, if vybrany == Some(i) { MODRA } else { Color32::from_rgba_unmultiplied(239, 159, 39, sila) });
+            if self.najety == Some(i) {
+                painter.circle_stroke(q, 8.0, Stroke::new(2.0, MODRA));
+                let popis = match self.tah {
+                    Some(t) => {
+                        let d = (t.z - t.z0) as f64;
+                        format!("{} m ({}{})", cz(t.z as f64, 2), if d < 0.0 { "" } else { "+" }, cz(d, 2))
+                    }
+                    None => format!("{} m", cz(z, 2)),
+                };
+                let (kotva, o) = if q.x > plocha.right() - 110.0 { (Align2::RIGHT_CENTER, -13.0) } else { (Align2::LEFT_CENTER, 13.0) };
+                painter.text(q + egui::vec2(o, -2.0), kotva, popis, FontId::proportional(13.0), Color32::WHITE);
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+            }
+        }
+        if let (Some(m), None) = (resp.hover_pos(), self.najety) {
+            let st = ((m.x - plocha.left()) as f64 / kx).clamp(0.0, l);
+            if let Some(u) = ted.iter().find(|u| u[0][0] <= st && st <= u[1][0]) {
+                let z = u[0][1] + (u[1][1] - u[0][1]) * (st - u[0][0]) / (u[1][0] - u[0][0]).max(1e-9);
+                self.kurzor_rezu = Some([a[0] + ux * st, a[1] + uy * st, z]);
+                painter.line_segment([na(st, z0), na(st, z1)], Stroke::new(1.0, Color32::from_gray(80)));
+                painter.text(na(st, z) + egui::vec2(8.0, -10.0), Align2::LEFT_CENTER, format!("{} m", cz(z, 2)), FontId::proportional(12.0), Color32::WHITE);
+            }
+        }
+        if resp.hovered() && self.tah.is_none() {
+            let k = ui.input(|i| i.smooth_scroll_delta.y) as f64 / 50.0 * pas * 0.5;
+            if k != 0.0 {
+                let p = |q: [f64; 2]| [q[0] - uy * k, q[1] + ux * k];
+                if !s.povrch.rez(p(a), p(b)).is_empty() {
+                    self.rez = Some(Rez { a: p(a), b: p(b), rozsah: None });
+                }
+            }
+        }
     }
 
     pub fn klik(&mut self, stav: &StavSpravce, s: &Sit3D) {
@@ -179,6 +480,28 @@ impl Upravy3D {
         ui.add_space(6.0);
         ui.label(RichText::new(tr("ÚPRAVY POVRCHU", "SURFACE EDITS")).small().strong().color(SEDA));
         ui.label(&s.jmeno);
+        ui.horizontal_wrapped(|ui| {
+            for (n, text, napoveda) in [
+                (Nastroj::Vyber, tr("Body a hrany", "Points and edges"), tr("klik vybere bod nebo otočí hranu, tažení otáčí pohled", "click selects a point or swaps an edge, dragging orbits the view")),
+                (Nastroj::Hrana, tr("Nakreslit hranu", "Draw edge"), tr("přejeďte myší po hřbetu nebo příkopu, síť se podél čáry srovná", "drag along a ridge or ditch, the triangles follow the line")),
+                (Nastroj::Rez, tr("Řez", "Section"), tr("natáhněte čáru přes terén", "drag a line across the terrain")),
+            ] {
+                if ui.add(egui::Button::selectable(self.nastroj == n, text)).on_hover_text(napoveda).clicked() {
+                    self.nastav_nastroj(n);
+                }
+            }
+        });
+        if self.nastroj != Nastroj::Vyber && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.nastav_nastroj(Nastroj::Vyber);
+        }
+        let pokyn = match self.nastroj {
+            Nastroj::Vyber => "",
+            Nastroj::Hrana => tr("Stiskněte levé tlačítko a přejeďte přes body. Čára se jich chytá sama. Pohled otáčí prostřední tlačítko, Esc kreslení ukončí.", "Press the left button and drag across the points; the line snaps to them. The middle button orbits, Esc ends drawing."),
+            Nastroj::Rez => tr("Levým tlačítkem natáhněte čáru přes terén, řez se ukáže dole. Pohled otáčí prostřední tlačítko.", "Drag a line across the terrain with the left button; the section appears below. The middle button orbits."),
+        };
+        if !pokyn.is_empty() {
+            ui.label(RichText::new(pokyn).small().color(ZLUTA_TEXT));
+        }
         ui.add_enabled_ui(!stav.pracuji, |ui| {
             match self.vybrany_index(s) {
                 Some(i) => {
@@ -205,17 +528,21 @@ impl Upravy3D {
                         });
                     }
                 }
+                None if self.nastroj != Nastroj::Vyber => {}
                 None => {
                     ui.label(RichText::new(tr("Kliknutím vyberte bod, nebo otočte hranu. Tažením otáčíte pohled jako vždy.", "Click to select a point or to swap an edge. Dragging orbits the view as usual.")).small().color(SEDA));
                 }
             }
             ui.add_space(4.0);
             let vratit = self.historie.last().filter(|h| stav.povrchy.iter().any(|p| p.id == h.0 && p.upravy.len() == h.2)).cloned();
-            if ui.add_enabled(vratit.is_some(), egui::Button::new(tr("Vrátit poslední úpravu", "Undo last edit"))).clicked() {
+            if ui.add_enabled(vratit.is_some(), egui::Button::new(tr("Vrátit poslední úpravu", "Undo last edit")).shortcut_text("Ctrl+Z")).clicked()
+                || (vratit.is_some() && !ui.ctx().egui_wants_keyboard_input() && ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Z)))
+            {
                 if let Some((id, pred, _)) = vratit {
                     self.historie.pop();
                     self.cekam = None;
                     self.vyska = None;
+                    self.pred = None;
                     self.zprava = tr("Úprava vrácena", "Edit undone").into();
                     spravce::posli(Akce::UpravyZkratit(id, pred));
                 }
@@ -264,6 +591,14 @@ impl Upravy3D {
         });
     }
 }
+
+/// Zaokrouhlí krok mřížky nahoru na 1, 2 nebo 5 × 10ⁿ.
+fn krok(k: f64) -> f64 {
+    let r = 10f64.powf(k.max(1e-6).log10().floor());
+    [1.0, 2.0, 5.0, 10.0].into_iter().map(|n| n * r).find(|n| *n >= k * 0.999).unwrap_or(10.0 * r)
+}
+
+const ZLUTA_TEXT: Color32 = Color32::from_rgb(255, 210, 80);
 
 pub(super) fn mistni(s: &Sit3D, n: &Nalez) -> [f32; 3] {
     [(n.poloha[0] - s.pocatek.0) as f32, (n.poloha[1] - s.pocatek.1) as f32, n.poloha[2] as f32]
@@ -466,6 +801,129 @@ mod testy {
         z.tlacitko(m + egui::vec2(30.0, 0.0), false);
         assert!(spravce::zaznam_akci::vyber().is_empty());
         assert_ne!(z.okno.pohled.natoceni(), yaw);
+    }
+
+    /// Dva vrcholy na obrazovce dost daleko od sebe.
+    fn dva_vrcholy(z: &mut Zkouska) -> ((Pos2, usize), (Pos2, usize)) {
+        let mut v: Vec<(Pos2, usize)> = Vec::new();
+        for x in (250..650).step_by(7) {
+            for y in (220..480).step_by(7) {
+                let m = Pos2::new(x as f32, y as f32);
+                if let Some(Cil::Vrchol(i)) = z.najed(m) {
+                    if !v.iter().any(|q| q.1 == i) {
+                        v.push((m, i));
+                    }
+                }
+            }
+        }
+        let a = v[0];
+        let b = *v.iter().max_by(|p, q| p.0.distance(a.0).total_cmp(&q.0.distance(a.0))).unwrap();
+        (a, b)
+    }
+
+    fn tahni(z: &mut Zkouska, a: Pos2, b: Pos2) {
+        z.najed(a);
+        z.tlacitko(a, true);
+        for k in 1..=12 {
+            z.snimek(vec![egui::Event::PointerMoved(a + (b - a) * (k as f32 / 12.0))]);
+        }
+        z.tlacitko(b, false);
+    }
+
+    #[test]
+    fn hrana_tahem_vede_body_a_nic_se_neotoci() {
+        let mut z = Zkouska::new();
+        let (a, b) = dva_vrcholy(&mut z);
+        z.okno.pohled.upravy.nastav_nastroj(Nastroj::Hrana);
+        let yaw = z.okno.pohled.natoceni();
+        tahni(&mut z, a.0, b.0);
+        assert_eq!(z.okno.pohled.natoceni(), yaw);
+        let akce = spravce::zaznam_akci::vyber();
+        let [Akce::UpravitPovrch(_, e)] = &akce[..] else { panic!("{akce:?}") };
+        let s = z.stav.site3d[0].clone();
+        let (Some(Editace::PridatHranu(prvni, _)), Some(Editace::PridatHranu(_, posledni))) = (e.first(), e.last()) else { panic!("{e:?}") };
+        assert_eq!((*prvni, *posledni), (xy(&s, a.1), xy(&s, b.1)));
+        for w in e.windows(2) {
+            let (Editace::PridatHranu(_, k), Editace::PridatHranu(p, _)) = (&w[0], &w[1]) else { panic!() };
+            assert_eq!(k, p, "úseky navazují");
+        }
+        // úpravy jdou použít při novém výpočtu povrchu
+        let body = (0..s.povrch.vrcholy.len()).map(|i| s.povrch.globalni(i)).map(|g| Bod { cislo: String::new(), x: g.0, y: g.1, z: g.2, popis: String::new() }).collect();
+        let p = Povrch::z_definice(&teren::povrch::Definice { body, editace: e.clone(), ..Default::default() }, 0.001).unwrap();
+        assert!(p.hlaseni.nepouzite_editace.is_empty());
+        assert!(z.okno.pohled.upravy.kresleni.is_none());
+        assert_eq!(z.okno.pohled.upravy.nastroj, Nastroj::Hrana, "kreslit jde dál");
+    }
+
+    #[test]
+    fn navrat_po_care_hranu_zkrati() {
+        let mut z = Zkouska::new();
+        let (a, b) = dva_vrcholy(&mut z);
+        z.okno.pohled.upravy.nastav_nastroj(Nastroj::Hrana);
+        z.najed(a.0);
+        z.tlacitko(a.0, true);
+        for k in (1..=12).chain((0..12).rev()) {
+            z.snimek(vec![egui::Event::PointerMoved(a.0 + (b.0 - a.0) * (k as f32 / 12.0))]);
+        }
+        assert_eq!(z.okno.pohled.upravy.kresleni.as_ref().unwrap().retez, vec![a.1]);
+        z.tlacitko(a.0, false);
+        assert!(spravce::zaznam_akci::vyber().is_empty());
+    }
+
+    #[test]
+    fn rez_tahem_a_tazeni_bodu_v_rezu() {
+        let mut z = Zkouska::new();
+        let (a, b) = dva_vrcholy(&mut z);
+        z.okno.pohled.upravy.nastav_nastroj(Nastroj::Rez);
+        let yaw = z.okno.pohled.natoceni();
+        tahni(&mut z, a.0, b.0);
+        assert_eq!(z.okno.pohled.natoceni(), yaw);
+        let s = z.stav.site3d[0].clone();
+        let r = z.okno.pohled.upravy.rez.as_ref().expect("řez");
+        assert_eq!((r.a, r.b), (xy(&s, a.1), xy(&s, b.1)));
+        assert_eq!(z.okno.pohled.upravy.nastroj, Nastroj::Vyber);
+
+        // samotný panel řezu
+        let mut cas = 100.0;
+        let ctx = egui::Context::default();
+        let mut snimek = |z: &mut Zkouska, e: Vec<egui::Event>| {
+            cas += 0.05;
+            let vstup = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(700.0, 260.0))), time: Some(cas), events: e, ..Default::default() };
+            let (u, stav) = (&mut z.okno.pohled.upravy, &z.stav);
+            let mut v = ctx.run_ui(vstup, |ui| u.panel_rezu(ui, stav, &s));
+            v.textures_delta.clear();
+        };
+        let mut nalez = None;
+        'hledani: for x in (60..690).step_by(8) {
+            for y in (30..230).step_by(8) {
+                let m = Pos2::new(x as f32, y as f32);
+                snimek(&mut z, vec![egui::Event::PointerMoved(m)]);
+                snimek(&mut z, vec![]);
+                if let Some(i) = z.okno.pohled.upravy.najety {
+                    nalez = Some((m, i));
+                    break 'hledani;
+                }
+            }
+        }
+        let (m, i) = nalez.expect("v řezu je bod");
+        let t = |pressed| egui::Event::PointerButton { pos: m, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        snimek(&mut z, vec![t(true)]);
+        for k in 1..=5 {
+            snimek(&mut z, vec![egui::Event::PointerMoved(m + egui::vec2(0.0, 6.0 * k as f32))]);
+        }
+        assert!(spravce::zaznam_akci::vyber().is_empty());
+        snimek(&mut z, vec![t(false)]);
+        let akce = spravce::zaznam_akci::vyber();
+        let [Akce::UpravitPovrch(_, e)] = &akce[..] else { panic!("{akce:?}") };
+        let [Editace::VlozitBod(q)] = e[..] else { panic!("{e:?}") };
+        let g = s.povrch.globalni(i);
+        assert_eq!((q[0], q[1]), (g.0, g.1));
+        assert!(q[2] < g.2, "tažením dolů klesne");
+    }
+
+    #[test]
+    fn krok_mrizky() {
+        assert_eq!([0.03, 0.2, 0.7, 1.1, 60.0].map(krok), [0.05, 0.2, 1.0, 2.0, 100.0]);
     }
 
     #[test]

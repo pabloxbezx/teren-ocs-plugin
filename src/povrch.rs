@@ -620,7 +620,6 @@ impl Povrch {
             hlaseni,
         };
 
-        povrch.hlaseni.nepouzite_editace.extend(nepouzite_pred);
         // topologické editace v pořadí zadání
         let mut volne: HashSet<(usize, usize)> = HashSet::new();
         for (i, e) in def.editace.iter().enumerate() {
@@ -639,6 +638,14 @@ impl Povrch {
                 },
                 Editace::SmazatTrojuhelnik(p) => povrch.smaz_trojuhelnik_global(p[0], p[1]),
                 Editace::SmazatHranu(a, b) => povrch.smaz_hranu_global(*a, *b),
+                // hrana k bodu vloženému až do hotové sítě
+                Editace::PridatHranu(a, b) if nepouzite_pred.contains(&i) => {
+                    let v = |q: &[f64; 2]| povrch.nejblizsi_vrchol(q[0], q[1], TOL_EDITACE);
+                    match (v(a), v(b)) {
+                        (Some(a), Some(b)) => povrch.protahni_hranu(a, b).is_ok(),
+                        _ => false,
+                    }
+                }
                 Editace::PridatBod(_) | Editace::OdebratBod(_) | Editace::PridatHranu(..) | Editace::Zvednout(_) => true,
             };
             if !ok {
@@ -742,6 +749,131 @@ impl Povrch {
         self.trojuhelniky[t1] = ccw(p, q, a);
         self.trojuhelniky[t2] = ccw(q, p, b);
         Ok(())
+    }
+
+    pub fn je_povinna(&self, a: usize, b: usize) -> bool {
+        self.povinne_hrany.contains(&klic(a, b))
+    }
+
+    fn ma_hranu(&self, a: usize, b: usize) -> bool {
+        self.trojuhelniky.iter().any(|t| t.contains(&a) && t.contains(&b))
+    }
+
+    /// Vede sítí povinnou hranu `a`–`b` (indexy): otočí hrany, které ji kříží.
+    /// Když to nejde, síť zůstane beze změny.
+    pub fn protahni_hranu(&mut self, a: usize, b: usize) -> Result<(), &'static str> {
+        let (va, vb) = (self.vrcholy[a], self.vrcholy[b]);
+        let (dx, dy) = (vb.x - va.x, vb.y - va.y);
+        let l = dx.hypot(dy);
+        if a == b || l < 1e-9 {
+            return Err(tr("hrana nemá délku", "the edge has no length"));
+        }
+        // vrcholy ležící na hraně ji rozdělí
+        let mut na_hrane: Vec<(f64, usize)> = self
+            .pouzite_vrcholy()
+            .iter()
+            .enumerate()
+            .filter(|&(i, &p)| p && i != a && i != b)
+            .filter_map(|(i, _)| {
+                let (ex, ey) = (self.vrcholy[i].x - va.x, self.vrcholy[i].y - va.y);
+                let t = (ex * dx + ey * dy) / l;
+                (t > 0.0 && t < l && (ex * dy - ey * dx).abs() / l < 1e-4).then_some((t, i))
+            })
+            .collect();
+        na_hrane.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let retez: Vec<usize> = std::iter::once(a).chain(na_hrane.into_iter().map(|v| v.1)).chain([b]).collect();
+        let puvodni = self.trojuhelniky.clone();
+        for w in retez.windows(2) {
+            if let Err(e) = self.protahni_usek(w[0], w[1]) {
+                self.trojuhelniky = puvodni;
+                return Err(e);
+            }
+        }
+        self.povinne_hrany.extend(retez.windows(2).map(|w| klic(w[0], w[1])));
+        Ok(())
+    }
+
+    fn protahni_usek(&mut self, a: usize, b: usize) -> Result<(), &'static str> {
+        let mimo = || tr("vede mimo povrch", "it runs outside the surface");
+        if self.ma_hranu(a, b) {
+            return Ok(());
+        }
+        let krizi = |p: &Self, u: usize, v: usize| {
+            let pt = |i: usize| (p.vrcholy[i].x, p.vrcholy[i].y);
+            u != a
+                && u != b
+                && v != a
+                && v != b
+                && orient(pt(a), pt(b), pt(u)) * orient(pt(a), pt(b), pt(v)) < 0.0
+                && orient(pt(u), pt(v), pt(a)) * orient(pt(u), pt(v), pt(b)) < 0.0
+        };
+        let mut fronta: std::collections::VecDeque<(usize, usize)> = self
+            .trojuhelniky
+            .iter()
+            .flat_map(|t| [klic(t[0], t[1]), klic(t[1], t[2]), klic(t[2], t[0])])
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .filter(|&(u, v)| krizi(self, u, v))
+            .collect();
+        let mut zbyva = 50 + 4 * fronta.len() * fronta.len();
+        while let Some((u, v)) = fronta.pop_front() {
+            if self.povinne_hrany.contains(&(u, v)) {
+                return Err(tr("kříží spojnici", "it crosses a breakline"));
+            }
+            let proti: Vec<usize> =
+                self.trojuhelniky.iter().filter(|t| t.contains(&u) && t.contains(&v)).filter_map(|t| t.iter().copied().find(|&k| k != u && k != v)).collect();
+            let [p, q] = proti[..] else { return Err(mimo()) };
+            if zbyva == 0 {
+                return Err(tr("síť se kolem ní nedá přestavět", "the triangles around it cannot be rearranged"));
+            }
+            zbyva -= 1;
+            if self.otoc_hranu(u, v).is_err() {
+                fronta.push_back((u, v));
+            } else if krizi(self, p, q) {
+                fronta.push_back(klic(p, q));
+            }
+        }
+        if self.ma_hranu(a, b) { Ok(()) } else { Err(mimo()) }
+    }
+
+    /// Svislý řez povrchem podél úsečky (globální souřadnice): úseky
+    /// `[[staničení, výška]; 2]` seřazené podél řezu, mezery jsou mimo povrch.
+    pub fn rez(&self, a: [f64; 2], b: [f64; 2]) -> Vec<[[f64; 2]; 2]> {
+        let (ax, ay) = (a[0] - self.pocatek.0, a[1] - self.pocatek.1);
+        let l = (b[0] - a[0]).hypot(b[1] - a[1]);
+        if l < 1e-9 {
+            return Vec::new();
+        }
+        let (ux, uy) = ((b[0] - a[0]) / l, (b[1] - a[1]) / l);
+        let mut out = Vec::new();
+        for t in &self.trojuhelniky {
+            // staničení, odstup od řezu, výška
+            let v = t.map(|i| {
+                let v = self.vrcholy[i];
+                let (x, y) = (v.x - ax, v.y - ay);
+                (x * ux + y * uy, y * ux - x * uy, v.z)
+            });
+            if v.iter().all(|q| q.1 > 0.0) || v.iter().all(|q| q.1 < 0.0) || v.iter().all(|q| q.0 < 0.0) || v.iter().all(|q| q.0 > l) {
+                continue;
+            }
+            let mut body: Vec<[f64; 2]> = v.iter().filter(|q| q.1 == 0.0).map(|q| [q.0, q.2]).collect();
+            for (p, q) in [(v[0], v[1]), (v[1], v[2]), (v[2], v[0])] {
+                if p.1 * q.1 < 0.0 {
+                    let k = p.1 / (p.1 - q.1);
+                    body.push([p.0 + (q.0 - p.0) * k, p.2 + (q.2 - p.2) * k]);
+                }
+            }
+            body.sort_by(|p, q| p[0].total_cmp(&q[0]));
+            let (Some(&p), Some(&q)) = (body.first(), body.last()) else { continue };
+            let d = q[0] - p[0];
+            if d < 1e-9 || q[0] <= 0.0 || p[0] >= l {
+                continue;
+            }
+            let v = |s: f64| [s, p[1] + (q[1] - p[1]) * (s - p[0]) / d];
+            out.push([v(p[0].max(0.0)), v(q[0].min(l))]);
+        }
+        out.sort_by(|p, q| p[0][0].total_cmp(&q[0][0]));
+        out
     }
 
     fn otoc_hranu_global(&mut self, a: [f64; 2], b: [f64; 2]) -> Result<(), &'static str> {
@@ -1334,6 +1466,80 @@ mod testy {
         def.hranice.clear();
         def.editace = vec![Editace::VyjmoutBod([x0, y0 + 4.0])];
         assert_eq!(Povrch::z_definice(&def, 0.001).unwrap().hlaseni.nepouzite_editace, vec![0]);
+    }
+
+    fn zvlneny() -> Definice {
+        let mut body = Vec::new();
+        for i in 0..12 {
+            for j in 0..12 {
+                let (k, m) = (i as f64, j as f64);
+                let (x, y) = (k * 5.0 + 1.5 * (k * 7.0 + m * 3.0).sin(), m * 5.0 + 1.5 * (k * 5.0 + m * 11.0).cos());
+                body.push(Bod { cislo: String::new(), x: -823000.0 + x, y: -1070000.0 + y, z: 300.0 + (x / 9.0).sin() + 0.05 * y, popis: String::new() });
+            }
+        }
+        Definice { body, ..Default::default() }
+    }
+
+    #[test]
+    fn protazena_hrana_je_v_siti_a_plocha_se_nezmeni() {
+        let p = Povrch::z_definice(&zvlneny(), 0.001).unwrap();
+        let plocha = p.statistika().plocha_2d;
+        let mut hotovo = 0;
+        for (a, b) in [(14, 128), (20, 111), (27, 31), (40, 100), (62, 81), (26, 118)] {
+            let mut q = p.clone();
+            q.protahni_hranu(a, b).unwrap();
+            assert!(q.povinne_hrany.len() > p.povinne_hrany.len());
+            assert_eq!(q.trojuhelniky.len(), p.trojuhelniky.len());
+            assert!((q.statistika().plocha_2d - plocha).abs() < 1e-6);
+            // řez podél hrany je jedna přímka mezi krajními body
+            let (ga, gb) = (q.globalni(a), q.globalni(b));
+            if q.ma_hranu(a, b) {
+                hotovo += 1;
+                let l = (gb.0 - ga.0).hypot(gb.1 - ga.1);
+                for u in q.rez([ga.0, ga.1], [gb.0, gb.1]).iter().flatten() {
+                    assert!((u[1] - (ga.2 + (gb.2 - ga.2) * u[0] / l)).abs() < 1e-4, "{u:?}");
+                }
+            }
+        }
+        assert!(hotovo >= 5);
+    }
+
+    #[test]
+    fn protazena_hrana_nekrizi_spojnici() {
+        let mut p = Povrch::z_definice(&zvlneny(), 0.001).unwrap();
+        p.protahni_hranu(14, 128).unwrap();
+        let pred = p.trojuhelniky.clone();
+        assert!(p.protahni_hranu(20, 111).is_err() || p.protahni_hranu(26, 118).is_err() || p.protahni_hranu(22, 121).is_err());
+        assert_eq!(pred.len(), p.trojuhelniky.len());
+    }
+
+    #[test]
+    fn pridana_hrana_jde_i_k_bodu_vlozenemu_do_hotove_site() {
+        let mut d = zvlneny();
+        let n = [-823000.0 + 22.3, -1070000.0 + 23.1];
+        let c = [d.body[100].x, d.body[100].y];
+        d.editace = vec![Editace::VlozitBod([n[0], n[1], 302.0]), Editace::PridatHranu(n, c)];
+        let p = Povrch::z_definice(&d, 0.001).unwrap();
+        assert!(p.hlaseni.nepouzite_editace.is_empty(), "{:?}", p.hlaseni.nepouzite_editace);
+        let (a, b) = (p.nejblizsi_vrchol(n[0], n[1], 0.01).unwrap(), p.nejblizsi_vrchol(c[0], c[1], 0.01).unwrap());
+        assert!(p.je_povinna(a, b));
+    }
+
+    #[test]
+    fn rez_odpovida_vyskam_povrchu() {
+        let p = Povrch::z_definice(&zvlneny(), 0.001).unwrap();
+        let (a, b): ([f64; 2], [f64; 2]) = ([-823010.0, -1069992.0], [-822930.0, -1069959.0]);
+        let l = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let r = p.rez(a, b);
+        assert!(r.len() > 15 && r[0][0][0] > 1.0, "začátek je mimo povrch");
+        for w in r.windows(2) {
+            assert!((w[0][1][0] - w[1][0][0]).abs() < 1e-6 && (w[0][1][1] - w[1][0][1]).abs() < 1e-6, "úseky navazují");
+        }
+        for u in &r {
+            let s = (u[0][0] + u[1][0]) / 2.0;
+            let z = p.vyska(a[0] + (b[0] - a[0]) * s / l, a[1] + (b[1] - a[1]) * s / l).unwrap();
+            assert!((z - (u[0][1] + u[1][1]) / 2.0).abs() < 1e-6);
+        }
     }
 
     #[test]
