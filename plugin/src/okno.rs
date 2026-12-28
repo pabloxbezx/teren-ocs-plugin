@@ -109,8 +109,14 @@ pub fn prekresli() {
     }
 }
 
+/// Okno se má vytáhnout před Open CAD Studio. Otevírá ho proces pluginu a
+/// Windows mu nedovolí předběhnout okno, ve kterém uživatel pracuje – proto se
+/// na chvíli dá „vždy navrchu“ a pak zpět (stejně jako okno importu).
+static ZVEDNOUT: AtomicBool = AtomicBool::new(false);
+
 /// Otevře okno (nebo ho vytáhne dopředu, pokud už je otevřené).
 pub fn otevri() {
+    ZVEDNOUT.store(true, Ordering::SeqCst);
     // otevření z jiného místa než z importu – Prospektor po importu zůstane
     PROSPEKTOR_JEN_PRO_IMPORT.store(false, Ordering::SeqCst);
     if OTEVRENO.load(Ordering::SeqCst) {
@@ -366,6 +372,8 @@ enum Rezim {
 
 #[derive(Default)]
 struct Okno {
+    /// Kdy se okno dočasně dalo „vždy navrchu“ (viz [`ZVEDNOUT`]).
+    zvednuto: Option<std::time::Instant>,
     rezim: Rezim,
     pohled: pohled3d::Pohled3D,
     /// Úprava bodu v uzlu Vybráno ve výkrese: (bod, číslo, kód/popis, výška).
@@ -638,6 +646,21 @@ impl eframe::App for Okno {
         }
         if ui.input(|i| i.key_pressed(egui::Key::F1)) {
             self.napoveda = if self.napoveda.is_some() { None } else { Some(self.tema_napovedy()) };
+        }
+        if ZVEDNOUT.swap(false, Ordering::SeqCst) {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.zvednuto = Some(std::time::Instant::now());
+        }
+        if let Some(t) = self.zvednuto {
+            if t.elapsed() > std::time::Duration::from_millis(1500) {
+                self.zvednuto = None;
+                if !nastaveni::akt().okno_navrchu {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::Normal));
+                }
+            } else {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+            }
         }
         if let Some(p) = pozadavek_3d().lock().unwrap_or_else(|e| e.into_inner()).take() {
             self.pohled.otevri(p);
