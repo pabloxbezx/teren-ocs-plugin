@@ -53,6 +53,20 @@ fn rovina(b: &[(f64, f64, f64)]) -> Option<(f64, f64, f64)> {
     Some((mz - bb * mx - cc * my, bb, cc))
 }
 
+/// Výška, kterou by bod měl podle sousedů – jen když od ní výrazně vybočuje.
+pub(crate) fn ocekavana_vyska(bod: (f64, f64, f64), okoli: &[(f64, f64, f64)], prah: f64) -> Option<f64> {
+    if okoli.len() < 4 {
+        return None;
+    }
+    let (a, bx, cy) = rovina(okoli)?;
+    let vyska_roviny = |x: f64, y: f64| a + bx * x + cy * y;
+    let mut zbytky: Vec<f64> = okoli.iter().map(|p| (p.2 - vyska_roviny(p.0, p.1)).abs()).collect();
+    let rozptyl = median(&mut zbytky) * 1.4826;
+    let ocekavana = vyska_roviny(bod.0, bod.1);
+    let dz = (bod.2 - ocekavana).abs();
+    (dz > prah && dz > 3.0 * rozptyl.max(0.05)).then_some(ocekavana)
+}
+
 /// Body, jejichž výška výrazně vybočuje z okolí.
 ///
 /// Okolní body (sousedé v triangulaci) se proloží rovinou, takže se bere
@@ -79,18 +93,9 @@ pub fn podezrele_body(body: &[Bod], prah: f64) -> Vec<Podezrely> {
                 (b.x - x0, b.y - y0, b.z)
             })
             .collect();
-        if okoli.len() < 4 {
-            continue;
-        }
-        let Some((a, bx, cy)) = rovina(&okoli) else { continue };
-        let vyska_roviny = |x: f64, y: f64| a + bx * x + cy * y;
-        let mut zbytky: Vec<f64> = okoli.iter().map(|p| (p.2 - vyska_roviny(p.0, p.1)).abs()).collect();
-        let rozptyl = median(&mut zbytky) * 1.4826;
-        let (px, py) = (body[i].x - x0, body[i].y - y0);
-        let ocekavana = vyska_roviny(px, py);
-        let dz = body[i].z - ocekavana;
-        if dz.abs() > prah && dz.abs() > 3.0 * rozptyl.max(0.05) {
-            out.push(Podezrely { index: i, dz, okoli: ocekavana });
+        let q = (body[i].x - x0, body[i].y - y0, body[i].z);
+        if let Some(ocekavana) = ocekavana_vyska(q, &okoli, prah) {
+            out.push(Podezrely { index: i, dz: body[i].z - ocekavana, okoli: ocekavana });
         }
     }
     out.sort_by(|a, b| b.dz.abs().total_cmp(&a.dz.abs()));

@@ -8,6 +8,7 @@ pub mod dxf;
 pub mod formaty;
 pub mod kodovani;
 pub mod kontrola;
+pub mod kontrola_povrchu;
 pub mod landxml;
 pub mod lang {
     //! Jazyk rozhraní – dvojice `tr(cs, en)`, viz crate `teren_lang`.
