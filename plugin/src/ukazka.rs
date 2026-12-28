@@ -224,10 +224,12 @@ pub(crate) fn akce(a: spravce::Akce) {
     let Ok(p) = teren::povrch::Povrch::z_definice(d, 0.001) else { return };
     let upravy = d.editace.iter().map(|e| crate::povrchy::Uprava { e: e.clone(), zapnuto: true, ocs: None }).collect();
     let sit = spravce::sit_z_povrchu(p, "st", "Stávající terén", None, 0.5, 2.5); // i18n:ne
+    // všechny sítě od stejného počátku, jako ve výkresu
+    let pocatek = sit.pocatek;
     let mut site = vec![sit];
     for n in plosiny.iter().filter(|n| zapnute.contains(&n.jmeno)) {
         if let Ok(p) = teren::plosina::postav(&n.hrana, &n.pata, &n.narozi) {
-            site.push(spravce::sit_z_povrchu(p, &n.jmeno, &n.jmeno, None, 0.5, 2.5));
+            site.push(spravce::sit_z_povrchu(p, &n.jmeno, &n.jmeno, Some(pocatek), 0.5, 2.5));
         }
     }
     spravce::uprav_stav(|s| {

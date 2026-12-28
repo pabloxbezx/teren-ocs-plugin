@@ -16,6 +16,8 @@ pub(super) enum Barvy {
 }
 
 pub(super) struct Pohled3D {
+    /// Střed (globálně) a rozměr zobrazených sítí z minulého snímku.
+    ramec: Option<([f64; 3], f32)>,
     yaw: f32,
     pitch: f32,
     zoom: f32,
@@ -68,6 +70,7 @@ impl Default for Pohled3D {
             foto_vyrez: None,
             zprava: String::new(),
             upravy: Default::default(),
+            ramec: None,
         }
     }
 }
@@ -76,6 +79,7 @@ impl Pohled3D {
     pub(super) fn otevri(&mut self, povrchy: Vec<String>) {
         if povrchy != self.nacteno {
             self.povrchy = povrchy;
+            self.ramec = None;
             self.nacti();
         }
     }
@@ -429,6 +433,16 @@ impl Okno {
             rect.center() + pan + Vec2::new(x1, -(y1 * sp + z * cp)) * (zaklad * zoom)
         };
         let stred_modelu = [cx, cy, cz];
+        // přidaný, vypnutý nebo upravený povrch změní střed a rozměr – terén
+        // ale zůstane na obrazovce tam, kde byl
+        let po = site[0].pocatek;
+        let ted = ([cx as f64 + po.0, cy as f64 + po.1, cz as f64], rozmer);
+        if let Some((c, r)) = p.ramec.replace(ted).filter(|m| *m != ted) {
+            let puvodni = [(c[0] - po.0) as f32, (c[1] - po.1) as f32, c[2] as f32];
+            p.zoom *= rozmer / r;
+            let q = promitni(p.yaw, p.pitch, p.zoom, p.pan, puvodni);
+            p.pan += rect.center() + p.pan - q;
+        }
 
         // ── ovládání ──
         let (mods, klavesy) = ui.input(|i| {

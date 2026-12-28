@@ -280,6 +280,7 @@ impl Upravy3D {
         n.body = [(40.0, 40.0), (70.0, 36.0), (74.0, 58.0), (44.0, 62.0)].iter().map(|b| [-742_440.0 + b.0, -1_041_340.0 + b.1]).collect();
         n.uzavri(s);
         n.z += dz;
+        n.prepocti(s);
     }
 
     pub fn navrh(&mut self) -> &mut NavrhPlosiny {
@@ -334,7 +335,7 @@ impl Upravy3D {
         }
         n.prepocti(s);
         ui.add_space(6.0);
-        let mut zapsat = None;
+        let mut zapsat = false;
         match &n.vysledek {
             Some(Ok(p)) => {
                 let m3 = |v: f64| format!("{} m³", cz(v, 0));
@@ -358,9 +359,7 @@ impl Upravy3D {
                 }
                 ui.add_space(6.0);
                 if ui.add_enabled(!stav.pracuji, egui::Button::new(tr("Zapsat jako nový povrch", "Save as a new surface"))).on_hover_text(tr("zaměřený terén se nezmění", "the surveyed terrain stays unchanged")).clicked() {
-                    let zaklad = tr("Plošina", "Platform");
-                    let jmeno = (1..).map(|i| if i == 1 { zaklad.to_string() } else { format!("{zaklad} {i}") }).find(|j| !stav.povrchy.iter().any(|p| p.jmeno == *j)).unwrap_or_default();
-                    zapsat = Some(spravce::NovaPlosina { jmeno, styl_podle: s.id.clone(), hrana: p.hrana.clone(), pata: p.pata.clone(), narozi: p.narozi.clone() });
+                    zapsat = true;
                 }
             }
             Some(Err(e)) => {
@@ -371,8 +370,17 @@ impl Upravy3D {
         if ui.button(tr("Nakreslit znovu", "Draw again")).clicked() {
             self.plosina = None;
         }
-        if let Some(z) = zapsat {
-            self.zprava = trf!("Návrh zapsán jako povrch „{}“. Výkop uvidíte, když vlevo vypnete původní terén.", "Design saved as surface \"{}\". To see the cut, turn off the original terrain on the left.", z.jmeno);
+        if zapsat {
+            self.zapis_plosiny(stav, s);
+        }
+    }
+
+    pub(super) fn zapis_plosiny(&mut self, stav: &StavSpravce, s: &Sit3D) {
+        if let Some(p) = self.plosina.as_ref().and_then(|n| n.plosina()) {
+            let zaklad = tr("Plošina", "Platform");
+            let jmeno = (1..).map(|i| if i == 1 { zaklad.to_string() } else { format!("{zaklad} {i}") }).find(|j| !stav.povrchy.iter().any(|p| p.jmeno == *j)).unwrap_or_default();
+            let z = spravce::NovaPlosina { jmeno, styl_podle: s.id.clone(), hrana: p.hrana.clone(), pata: p.pata.clone(), narozi: p.narozi.clone() };
+            self.zprava = trf!("Návrh zapsán jako povrch „{}“", "Design saved as surface \"{}\"", z.jmeno);
             self.zapnout = Some(z.jmeno.clone());
             spravce::posli(Akce::Plosina(z));
             self.nastav_nastroj(Nastroj::Vyber);
@@ -1146,6 +1154,28 @@ mod testy {
         let n = z.okno.pohled.upravy.plosina.as_ref().expect("návrh");
         assert_eq!((n.body.len(), n.hotovo), (3, true));
         assert!(n.plosina().is_some());
+    }
+
+    #[test]
+    fn pridani_a_vypnuti_povrchu_nepohne_pohledem() {
+        let mut z = Zkouska::new();
+        let (m, c) = z.hledej(|_, c| matches!(c, Cil::Vrchol(_)));
+        let Cil::Vrchol(i) = c else { unreachable!() };
+        let s = z.stav.site3d[0].clone();
+        let g = s.povrch.globalni(i);
+        // hluboká jáma kolem nalezeného bodu – změní střed i rozsah výšek
+        let body = [(-3.0, -3.0, -20.0), (3.0, -3.0, -20.0), (3.0, 3.0, -20.0), (-3.0, 3.0, -20.0), (0.0, 0.0, 0.0)];
+        let body = body.map(|b| Bod { cislo: String::new(), x: g.0 + b.0, y: g.1 + b.1, z: g.2 + b.2, popis: String::new() }).to_vec();
+        let p = Povrch::z_definice(&teren::povrch::Definice { body, ..Default::default() }, 0.001).unwrap();
+        z.stav.site3d = Arc::new(vec![s.clone(), spravce::sit_z_povrchu(p.clone(), "p", "p", Some(s.pocatek), 0.5, 2.5)]);
+        z.okno.pohled.povrchy.push("p".into());
+        assert_eq!(z.najed(m), Some(c), "terén po přidání povrchu odskočil");
+        // terén vypnutý: zbylý povrch má jiný počátek, bod je pořád pod myší
+        z.stav.site3d = Arc::new(vec![spravce::sit_z_povrchu(p, "p", "p", None, 0.5, 2.5)]);
+        z.okno.pohled.povrchy = vec!["p".into()];
+        let Some(Cil::Vrchol(k)) = z.najed(m) else { panic!("povrch po vypnutí terénu odskočil") };
+        let q = z.stav.site3d[0].povrch.globalni(k);
+        assert!((q.0 - g.0).hypot(q.1 - g.1) < 0.01, "{q:?} {g:?}");
     }
 
     #[test]
