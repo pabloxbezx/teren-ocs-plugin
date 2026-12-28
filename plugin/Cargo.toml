@@ -18,7 +18,7 @@ required-features = ["ukazka"]
 teren_lang = { path = "../lang" }
 bincode = "1.3.3"
 eframe = { version = "0.36.2", default-features = false, features = ["glow", "default_fonts", "x11"] }
-ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "618ae4f9850ccfbf2aabb34b343b55e678afa45b", features = ["host"] }
+ocs_plugin_api = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "ee68090f69da8216cb73d8d25d8a2f1caef09f03", features = ["host"] }
 teren = { path = ".." }
 trasy = { path = "../trasy" }
 png = "0.17"
@@ -28,7 +28,7 @@ arboard = { version = "3", default-features = false }
 
 [dev-dependencies]
 # výpočet povrchů OCS – testy převzetí úprav proti skutečnému chování OCS
-ocs_tin = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "618ae4f9850ccfbf2aabb34b343b55e678afa45b" }
+ocs_tin = { git = "https://github.com/HakanSeven12/OpenCADStudio", rev = "ee68090f69da8216cb73d8d25d8a2f1caef09f03" }
 
 # systémový dialog výběru souboru (okno importu); jinde přetažení a cesta
 [target.'cfg(windows)'.dependencies]
