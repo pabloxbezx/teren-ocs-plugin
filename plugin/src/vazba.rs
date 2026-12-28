@@ -855,6 +855,29 @@ mod testy {
     }
 
     #[test]
+    fn plosina_se_zapise_jako_novy_povrch() {
+        let (mut v, teren_z, _) = propojeny();
+        let teren = Povrch::z_definice(&povrchy::definice(&v.doc, &teren_z).definice, 0.001).unwrap();
+        let obrys: Vec<[f64; 2]> = [(18.0, 18.0), (30.0, 19.0), (31.0, 30.0), (19.0, 29.0)].iter().map(|b| [X0 + b.0, Y0 + b.1]).collect();
+        let vyska = teren::plosina::stredni_vyska(&teren, &obrys).unwrap() + 0.7;
+        let p = teren::plosina::Plosina::nova(&teren, &obrys, vyska, Default::default()).unwrap();
+        let n = crate::spravce::NovaPlosina { jmeno: "Plošina".into(), styl_podle: teren_z.id.clone(), hrana: p.hrana.clone(), pata: p.pata.clone(), narozi: p.narozi.clone() };
+        let mut z = povrchy::zapis_plosinu(&mut v, &n).unwrap();
+        povrchy::prestav(&mut v, &mut z).unwrap();
+        let vse = povrchy::povrchy(&v.doc);
+        assert_eq!(vse.len(), 2);
+        let z = vse.into_iter().find(|z| z.jmeno == "Plošina").expect("nový povrch");
+        // z výkresu vyjde stejný povrch, jaký byl v návrhu
+        let q = Povrch::z_definice(&povrchy::definice(&v.doc, &z).definice, 0.001).unwrap();
+        let (s, t) = (q.statistika(), p.povrch.statistika());
+        assert_eq!(s.pocet_trojuhelniku, t.pocet_trojuhelniku);
+        assert!((s.plocha_2d - t.plocha_2d).abs() < 1e-6 && (s.plocha_3d - t.plocha_3d).abs() < 1e-6);
+        // zaměřený terén zůstal
+        let po = Povrch::z_definice(&povrchy::definice(&v.doc, &teren_z).definice, 0.001).unwrap();
+        assert_eq!(po.statistika().pocet_trojuhelniku, teren.statistika().pocet_trojuhelniku);
+    }
+
+    #[test]
     fn nepropojeny_povrch() {
         let (mut v, mut z, h) = propojeny();
         let cizi = z.vazba.as_mut().unwrap();

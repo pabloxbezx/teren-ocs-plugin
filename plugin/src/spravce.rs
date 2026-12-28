@@ -173,6 +173,17 @@ pub struct PodkladyEditoru {
     pub vysledek: Result<crate::tra::pohled::Podklady, String>,
 }
 
+/// Plošina se svahy navržená v prohlížeči 3D.
+#[derive(Debug, Clone)]
+pub struct NovaPlosina {
+    pub jmeno: String,
+    /// Povrch, od kterého převezme styl a interval vrstevnic.
+    pub styl_podle: String,
+    pub hrana: Vec<[f64; 3]>,
+    pub pata: Vec<[f64; 3]>,
+    pub narozi: Vec<[[f64; 3]; 2]>,
+}
+
 /// Síť povrchu pro prohlížeč 3D (souřadnice vůči společnému počátku).
 #[derive(Debug, Clone)]
 pub struct Sit3D {
@@ -309,6 +320,8 @@ pub enum Akce {
     UpravitPovrch(String, Vec<teren::povrch::Editace>),
     /// Nechat jen prvních n úprav povrchu (vrácení úpravy v prohlížeči 3D).
     UpravyZkratit(String, usize),
+    /// Návrhový povrch plošiny se svahy.
+    Plosina(NovaPlosina),
     /// Skupina bodů v povrchu: `None` = odebrat, `Some(zapnuto)` = přidat / zapnout / vypnout.
     SkupinaVPovrchu(String, String, Option<bool>),
     /// Přidat objekty vybrané ve výkrese do definice povrchu.
@@ -1664,6 +1677,10 @@ impl Pracovnik {
                 z.upravy.truncate(n);
                 Self::prestav(k, &mut z, tr("Vrátit úpravu povrchu", "Undo surface edit"))
             }
+            Akce::Plosina(n) => {
+                let mut z = povrchy::zapis_plosinu(k, &n)?;
+                Self::prestav(k, &mut z, tr("Nová plošina", "New platform"))
+            }
             Akce::UpravySmazat(id) => {
                 let (mut z, doc) = Self::zaznam(k, &id)?;
                 Self::prevezmi_znacky(k, &doc, &mut z);
@@ -2601,6 +2618,7 @@ fn nazev_kroku(a: &Akce) -> &'static str {
         Akce::Smazat(_) => tr("Terén: smazání povrchu", "Terén: surface deletion"),
         Akce::Nastav(..) => tr("Terén: vlastnosti povrchu", "Terén: surface properties"),
         Akce::UpravitPovrch(..) => tr("Terén: úprava povrchu", "Terén: surface edit"),
+        Akce::Plosina(_) => tr("Terén: nová plošina", "Terén: new platform"),
         Akce::UpravyZkratit(..) => tr("Terén: vrácení úpravy povrchu", "Terén: undo surface edit"),
         Akce::BodUpravit(..) => tr("Terén: úprava bodu", "Terén: point edit"),
         Akce::BodySmazat(_) => tr("Terén: smazání bodů", "Terén: point deletion"),

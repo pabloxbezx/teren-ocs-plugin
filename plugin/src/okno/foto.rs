@@ -52,6 +52,8 @@ impl Foto {
             ("30_upravy_3d", Uzel::Vykres),
             ("31_upravy_3d_ukazat", Uzel::Vykres),
             ("32_rez_3d", Uzel::Vykres),
+            ("33_plosina_3d", Uzel::Vykres),
+            ("34_jama_3d", Uzel::Vykres),
         ];
         let zalozka = |n: &str| if n.contains("popis") { 1 } else if n.contains("pouziti") { 2 } else { 0 };
         let kroky = kroky.into_iter().map(|(n, u)| (n, u, zalozka(n))).collect();
@@ -70,6 +72,11 @@ impl Okno {
         if jmeno.contains("rez") {
             if let Some(s) = crate::spravce::stav().site3d.first() {
                 self.pohled.upravy.ukazkovy_rez(s);
+            }
+        }
+        if jmeno.contains("plosina") || jmeno.contains("jama") {
+            if let Some(s) = crate::spravce::stav().site3d.first() {
+                self.pohled.upravy.ukazkova_plosina(s, if jmeno.contains("jama") { -3.0 } else { 1.0 });
             }
         }
         if jmeno.ends_with("ukazat") {

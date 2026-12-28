@@ -15,6 +15,7 @@ pub mod lang {
     pub use teren_lang::*;
 }
 pub use teren_lang::trf;
+pub mod plosina;
 pub mod povrch;
 pub mod rozpoznani;
 pub mod skupiny;

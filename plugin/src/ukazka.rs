@@ -198,8 +198,25 @@ pub(crate) fn akce(a: spravce::Akce) {
     static DEF: std::sync::Mutex<Option<teren::povrch::Definice>> = std::sync::Mutex::new(None);
     let mut d = DEF.lock().unwrap_or_else(|e| e.into_inner());
     let d = d.get_or_insert_with(definice_3d);
+    // zapsané plošiny (jméno = id) a povrchy zapnuté v prohlížeči
+    static PLOSINY: std::sync::Mutex<Vec<spravce::NovaPlosina>> = std::sync::Mutex::new(Vec::new());
+    static ZAPNUTE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let mut plosiny = PLOSINY.lock().unwrap_or_else(|e| e.into_inner());
+    let mut zapnute = ZAPNUTE.lock().unwrap_or_else(|e| e.into_inner());
     match a {
-        Akce::Nacti3D(_) => {}
+        Akce::Nacti3D(idy) => *zapnute = idy,
+        Akce::Plosina(n) => {
+            spravce::uprav_stav(|s| {
+                if let Some(mut p) = s.povrchy.iter().find(|p| p.id == "st").cloned() {
+                    (p.id, p.jmeno, p.aktivni, p.vazba) = (n.jmeno.clone(), n.jmeno.clone(), false, None);
+                    (p.upravy, p.polozky, p.skupiny) = Default::default();
+                    s.povrchy.push(p);
+                }
+                s.verze += 1;
+            });
+            plosiny.push(n);
+            return;
+        }
         Akce::UpravitPovrch(_, e) => d.editace.extend(e),
         Akce::UpravyZkratit(_, n) => d.editace.truncate(n),
         _ => return,
@@ -207,8 +224,14 @@ pub(crate) fn akce(a: spravce::Akce) {
     let Ok(p) = teren::povrch::Povrch::z_definice(d, 0.001) else { return };
     let upravy = d.editace.iter().map(|e| crate::povrchy::Uprava { e: e.clone(), zapnuto: true, ocs: None }).collect();
     let sit = spravce::sit_z_povrchu(p, "st", "Stávající terén", None, 0.5, 2.5); // i18n:ne
+    let mut site = vec![sit];
+    for n in plosiny.iter().filter(|n| zapnute.contains(&n.jmeno)) {
+        if let Ok(p) = teren::plosina::postav(&n.hrana, &n.pata, &n.narozi) {
+            site.push(spravce::sit_z_povrchu(p, &n.jmeno, &n.jmeno, None, 0.5, 2.5));
+        }
+    }
     spravce::uprav_stav(|s| {
-        s.site3d = std::sync::Arc::new(vec![sit]);
+        s.site3d = std::sync::Arc::new(site);
         if let Some(p) = s.povrchy.iter_mut().find(|p| p.id == "st") {
             p.upravy = upravy;
         }

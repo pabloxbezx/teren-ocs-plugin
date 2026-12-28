@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Pos2, Stroke};
 use teren::kontrola_povrchu::{DruhNalezu, Nalez};
+use teren::plosina::{Plosina, Svahy};
 use teren::povrch::{Editace, Povrch};
 use teren::trf;
 
@@ -32,6 +33,58 @@ pub(super) enum Nastroj {
     Hrana,
     /// Natáhne čáru řezu.
     Rez,
+    /// Plošina nebo jáma se svahy.
+    Plosina,
+}
+
+/// Co se právě táhne při návrhu plošiny.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum TahPlosiny {
+    /// Obdélník z tohoto rohu.
+    Obdelnik([f64; 2]),
+    Vyska,
+}
+
+pub(super) struct NavrhPlosiny {
+    pub body: Vec<[f64; 2]>,
+    /// Obrys je uzavřený, dál se mění výška a sklony.
+    pub hotovo: bool,
+    pub z: f64,
+    svahy: Svahy,
+    pub vysledek: Option<Result<Plosina, &'static str>>,
+    /// Pro co platí `vysledek`.
+    klic: Option<(f64, Svahy, usize)>,
+}
+
+impl NavrhPlosiny {
+    fn novy(svahy: Svahy) -> Self {
+        Self { body: Vec::new(), hotovo: false, z: 0.0, svahy, vysledek: None, klic: None }
+    }
+
+    pub fn plosina(&self) -> Option<&Plosina> {
+        self.vysledek.as_ref().and_then(|v| v.as_ref().ok())
+    }
+
+    pub fn uzavri(&mut self, s: &Sit3D) {
+        if self.body.len() >= 3 {
+            if let Some(z) = teren::plosina::stredni_vyska(&s.povrch, &self.body) {
+                self.z = (z * 10.0).round() / 10.0;
+            }
+            self.hotovo = true;
+        }
+    }
+
+    /// Přepočítá svahy, když se něco změnilo.
+    pub fn prepocti(&mut self, s: &Sit3D) {
+        if !self.hotovo {
+            return;
+        }
+        let klic = ((self.z * 100.0).round() / 100.0, self.svahy, Arc::as_ptr(&s.povrch) as usize);
+        if self.klic != Some(klic) {
+            self.klic = Some(klic);
+            self.vysledek = Some(Plosina::nova(&s.povrch, &self.body, klic.0, self.svahy));
+        }
+    }
 }
 
 /// Hrana kreslená tahem.
@@ -88,6 +141,12 @@ pub(super) struct Upravy3D {
     pred: Option<(String, Arc<Povrch>)>,
     /// Vrchol a místo řezu pod kurzorem – ukážou se i ve 3D.
     pub najety: Option<usize>,
+    pub plosina: Option<NavrhPlosiny>,
+    pub tah_plosiny: Option<TahPlosiny>,
+    /// Naposledy použité sklony.
+    svahy: Svahy,
+    /// Povrch, který se má zapnout, až bude ve výkrese (jméno).
+    pub zapnout: Option<String>,
     pub kurzor_rezu: Option<[f64; 3]>,
 }
 
@@ -210,6 +269,114 @@ impl Upravy3D {
         self.novy_rez = None;
         self.tah = None;
         self.cil = None;
+        self.plosina = None;
+        self.tah_plosiny = None;
+    }
+
+    #[cfg(feature = "ukazka")]
+    pub fn ukazkova_plosina(&mut self, s: &Sit3D, dz: f64) {
+        self.nastav_nastroj(Nastroj::Plosina);
+        let n = self.navrh();
+        n.body = [(40.0, 40.0), (70.0, 36.0), (74.0, 58.0), (44.0, 62.0)].iter().map(|b| [-742_440.0 + b.0, -1_041_340.0 + b.1]).collect();
+        n.uzavri(s);
+        n.z += dz;
+    }
+
+    pub fn navrh(&mut self) -> &mut NavrhPlosiny {
+        let svahy = self.svahy;
+        self.plosina.get_or_insert_with(|| NavrhPlosiny::novy(svahy))
+    }
+
+    /// Panel návrhu plošiny: výška, sklony, kubatura a zápis.
+    fn panel_plosiny(&mut self, ui: &mut egui::Ui, stav: &StavSpravce, s: &Sit3D) {
+        let (enter, zpet) = if ui.ctx().egui_wants_keyboard_input() { (false, false) } else { ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Backspace))) };
+        let hotovo = self.plosina.as_ref().is_some_and(|n| n.hotovo);
+        if !hotovo {
+            ui.label(
+                RichText::new(tr(
+                    "Obdélník natáhněte levým tlačítkem. Jiný tvar naklikejte po rozích a zavřete ho klikem na první roh nebo klávesou Enter. Backspace odebere poslední roh, Esc končí.",
+                    "Drag a rectangle with the left button. For another shape click the corners and close it by clicking the first corner or pressing Enter. Backspace removes the last corner, Esc quits.",
+                ))
+                .small()
+                .color(ZLUTA_TEXT),
+            );
+            if let Some(n) = &mut self.plosina {
+                if zpet {
+                    n.body.pop();
+                }
+                if !n.body.is_empty() {
+                    ui.label(trf!("rohů: {}", "corners: {}", n.body.len()));
+                }
+                if n.body.len() >= 3 && (ui.button(tr("Uzavřít obrys", "Close outline")).clicked() || enter) {
+                    n.uzavri(s);
+                }
+            }
+            return;
+        }
+        let Some(n) = &mut self.plosina else { return };
+        ui.label(RichText::new(tr("Plošinu chyťte a táhněte nahoru nebo dolů. Tažením vedle ní otáčíte pohled.", "Grab the platform and drag it up or down. Drag next to it to orbit.")).small().color(ZLUTA_TEXT));
+        ui.add_space(4.0);
+        let cislo = |ui: &mut egui::Ui, text: &str, v: &mut f64, pred: &str, za: &str, krok: f64, od: f64| {
+            ui.horizontal(|ui| {
+                ui.add_sized([104.0, 18.0], egui::Label::new(text).halign(egui::Align::LEFT));
+                ui.add(egui::DragValue::new(v).speed(krok).range(od..=9999.0).prefix(pred).suffix(za).custom_formatter(|v, _| cz(v, 2)).custom_parser(|t| t.replace(',', ".").trim_start_matches("1:").trim().parse().ok()));
+            });
+        };
+        cislo(ui, tr("Výška", "Elevation"), &mut n.z, "", " m", 0.02, -999.0);
+        cislo(ui, tr("Svah výkopu", "Cut slope"), &mut n.svahy.vykop, "1:", "", 0.05, 0.05);
+        cislo(ui, tr("Svah násypu", "Fill slope"), &mut n.svahy.nasyp, "1:", "", 0.05, 0.05);
+        self.svahy = n.svahy;
+        if ui.button(tr("Vyrovnat výkop a násyp", "Balance cut and fill")).on_hover_text(tr("najde výšku, při které se zemina nikam neodváží", "finds the elevation where no soil has to be moved away")).clicked() {
+            match teren::plosina::vyrovnana_vyska(&s.povrch, &n.body, n.svahy) {
+                Some(z) => n.z = (z * 100.0).round() / 100.0,
+                None => self.zprava = tr("Vyrovnanou výšku se nepodařilo najít", "The balanced elevation was not found").into(),
+            }
+        }
+        n.prepocti(s);
+        ui.add_space(6.0);
+        let mut zapsat = None;
+        match &n.vysledek {
+            Some(Ok(p)) => {
+                let m3 = |v: f64| format!("{} m³", cz(v, 0));
+                egui::Grid::new("p3d_kubatura").num_columns(2).spacing([16.0, 3.0]).show(ui, |ui| {
+                    ui.label(RichText::new(tr("Výkop", "Cut")).color(BARVA_VYKOP));
+                    ui.label(m3(p.vykop));
+                    ui.end_row();
+                    ui.label(RichText::new(tr("Násyp", "Fill")).color(BARVA_NASYP));
+                    ui.label(m3(p.nasyp));
+                    ui.end_row();
+                    let r = p.vykop - p.nasyp;
+                    ui.label(if r >= 0.0 { tr("Přebývá", "Surplus") } else { tr("Chybí", "Shortage") });
+                    ui.label(m3(r.abs()));
+                    ui.end_row();
+                    ui.label(tr("Plocha", "Area"));
+                    ui.label(format!("{} m²", cz(teren::plosina::plocha(&n.body), 0)));
+                    ui.end_row();
+                });
+                if p.mimo_teren {
+                    ui.label(RichText::new(tr("Svah někde vychází mimo zaměřený terén a na jeho okraji končí.", "A slope runs beyond the surveyed terrain and stops at its edge.")).small().color(ORANZOVA));
+                }
+                ui.add_space(6.0);
+                if ui.add_enabled(!stav.pracuji, egui::Button::new(tr("Zapsat jako nový povrch", "Save as a new surface"))).on_hover_text(tr("zaměřený terén se nezmění", "the surveyed terrain stays unchanged")).clicked() {
+                    let zaklad = tr("Plošina", "Platform");
+                    let jmeno = (1..).map(|i| if i == 1 { zaklad.to_string() } else { format!("{zaklad} {i}") }).find(|j| !stav.povrchy.iter().any(|p| p.jmeno == *j)).unwrap_or_default();
+                    zapsat = Some(spravce::NovaPlosina { jmeno, styl_podle: s.id.clone(), hrana: p.hrana.clone(), pata: p.pata.clone(), narozi: p.narozi.clone() });
+                }
+            }
+            Some(Err(e)) => {
+                ui.label(RichText::new(*e).color(CERVENA));
+            }
+            None => {}
+        }
+        if ui.button(tr("Nakreslit znovu", "Draw again")).clicked() {
+            self.plosina = None;
+        }
+        if let Some(z) = zapsat {
+            self.zprava = trf!("Návrh zapsán jako povrch „{}“. Výkop uvidíte, když vlevo vypnete původní terén.", "Design saved as surface \"{}\". To see the cut, turn off the original terrain on the left.", z.jmeno);
+            self.zapnout = Some(z.jmeno.clone());
+            spravce::posli(Akce::Plosina(z));
+            self.nastav_nastroj(Nastroj::Vyber);
+        }
     }
 
     /// Prodlouží kreslenou hranu tahem myši do místa `m`.
@@ -315,6 +482,7 @@ impl Upravy3D {
             }
             _ => s.povrch.rez(a, b),
         };
+        let navrh: Vec<[[f64; 2]; 2]> = self.plosina.as_ref().and_then(|n| n.plosina()).map_or(Vec::new(), |p| p.povrch.rez(a, b));
         let stary = if self.kresleni.is_some() || posun.is_some() {
             s.povrch.rez(a, b)
         } else {
@@ -346,10 +514,10 @@ impl Upravy3D {
             })
             .collect();
 
-        let (z0, z1) = match rozsah.filter(|_| self.tah.is_some() || self.kresleni.is_some()) {
+        let (z0, z1) = match rozsah.filter(|_| self.tah.is_some() || self.kresleni.is_some() || self.tah_plosiny.is_some()) {
             Some(r) => r,
             None => {
-                let vysky = || ted.iter().chain(&stary).flatten().map(|u| u[1]).chain(body.iter().map(|b| b.2));
+                let vysky = || ted.iter().chain(&stary).chain(&navrh).flatten().map(|u| u[1]).chain(body.iter().map(|b| b.2));
                 let (lo, hi) = (vysky().fold(f64::MAX, f64::min), vysky().fold(f64::MIN, f64::max));
                 if lo > hi {
                     return;
@@ -382,6 +550,11 @@ impl Upravy3D {
         }
         for u in &ted {
             painter.line_segment([na(u[0][0], u[0][1]), na(u[1][0], u[1][1])], Stroke::new(2.0, ZELENA));
+        }
+
+        // návrh plošiny
+        for u in &navrh {
+            painter.line_segment([na(u[0][0], u[0][1]), na(u[1][0], u[1][1])], Stroke::new(2.5, ZLUTA_TEXT));
         }
 
         // myš: bod pod kurzorem, tažení, kolečko
@@ -485,6 +658,7 @@ impl Upravy3D {
                 (Nastroj::Vyber, tr("Body a hrany", "Points and edges"), tr("klik vybere bod nebo otočí hranu, tažení otáčí pohled", "click selects a point or swaps an edge, dragging orbits the view")),
                 (Nastroj::Hrana, tr("Nakreslit hranu", "Draw edge"), tr("přejeďte myší po hřbetu nebo příkopu, síť se podél čáry srovná", "drag along a ridge or ditch, the triangles follow the line")),
                 (Nastroj::Rez, tr("Řez", "Section"), tr("natáhněte čáru přes terén", "drag a line across the terrain")),
+                (Nastroj::Plosina, tr("Plošina a jáma", "Platform and pit"), tr("nakreslete obrys a vytáhněte ho do výšky, svahy se napojí na terén", "draw an outline and pull it up or down, the slopes meet the terrain")),
             ] {
                 if ui.add(egui::Button::selectable(self.nastroj == n, text)).on_hover_text(napoveda).clicked() {
                     self.nastav_nastroj(n);
@@ -495,12 +669,16 @@ impl Upravy3D {
             self.nastav_nastroj(Nastroj::Vyber);
         }
         let pokyn = match self.nastroj {
-            Nastroj::Vyber => "",
+            Nastroj::Vyber | Nastroj::Plosina => "",
             Nastroj::Hrana => tr("Stiskněte levé tlačítko a přejeďte přes body. Čára se jich chytá sama. Pohled otáčí prostřední tlačítko, Esc kreslení ukončí.", "Press the left button and drag across the points; the line snaps to them. The middle button orbits, Esc ends drawing."),
             Nastroj::Rez => tr("Levým tlačítkem natáhněte čáru přes terén, řez se ukáže dole. Pohled otáčí prostřední tlačítko.", "Drag a line across the terrain with the left button; the section appears below. The middle button orbits."),
         };
         if !pokyn.is_empty() {
             ui.label(RichText::new(pokyn).small().color(ZLUTA_TEXT));
+        }
+        if self.nastroj == Nastroj::Plosina {
+            self.panel_plosiny(ui, stav, s);
+            return;
         }
         ui.add_enabled_ui(!stav.pracuji, |ui| {
             match self.vybrany_index(s) {
@@ -598,6 +776,8 @@ fn krok(k: f64) -> f64 {
     [1.0, 2.0, 5.0, 10.0].into_iter().map(|n| n * r).find(|n| *n >= k * 0.999).unwrap_or(10.0 * r)
 }
 
+pub(super) const BARVA_VYKOP: Color32 = Color32::from_rgb(226, 126, 88);
+pub(super) const BARVA_NASYP: Color32 = Color32::from_rgb(104, 176, 112);
 const ZLUTA_TEXT: Color32 = Color32::from_rgb(255, 210, 80);
 
 pub(super) fn mistni(s: &Sit3D, n: &Nalez) -> [f32; 3] {
@@ -919,6 +1099,53 @@ mod testy {
         let g = s.povrch.globalni(i);
         assert_eq!((q[0], q[1]), (g.0, g.1));
         assert!(q[2] < g.2, "tažením dolů klesne");
+    }
+
+    #[test]
+    fn plosina_obdelnikem_vytazeni_a_zapis() {
+        let mut z = Zkouska::new();
+        z.okno.pohled.upravy.nastav_nastroj(Nastroj::Plosina);
+        let yaw = z.okno.pohled.natoceni();
+        let (a, b) = (Pos2::new(400.0, 320.0), Pos2::new(480.0, 370.0));
+        tahni(&mut z, a, b);
+        z.snimek(vec![]);
+        let n = z.okno.pohled.upravy.plosina.as_ref().expect("návrh");
+        assert!(n.hotovo && n.body.len() == 4, "{:?}", n.body);
+        let p = n.plosina().expect("svahy");
+        assert!(p.vykop + p.nasyp > 0.0);
+        let z0 = n.z;
+
+        // tažení za plošinu mění výšku, vedle ní otáčí
+        let stred = a + (b - a) * 0.5;
+        z.cas += 2.0;
+        tahni(&mut z, stred, stred - egui::vec2(0.0, 24.0));
+        z.snimek(vec![]);
+        let n = z.okno.pohled.upravy.plosina.as_ref().unwrap();
+        assert!(n.z > z0 + 0.1, "{} → {}", z0, n.z);
+        assert!(n.plosina().is_some_and(|p| p.nasyp > p.vykop && (p.z - n.z).abs() < 0.006));
+        assert_eq!(z.okno.pohled.natoceni(), yaw);
+        let z1 = n.z;
+        tahni(&mut z, Pos2::new(260.0, 560.0), Pos2::new(320.0, 560.0));
+        assert_ne!(z.okno.pohled.natoceni(), yaw);
+        assert_eq!(z.okno.pohled.upravy.plosina.as_ref().unwrap().z, z1);
+        assert!(spravce::zaznam_akci::vyber().is_empty(), "zapisuje se až tlačítkem");
+    }
+
+    #[test]
+    fn plosina_po_rozich() {
+        let mut z = Zkouska::new();
+        z.okno.pohled.upravy.nastav_nastroj(Nastroj::Plosina);
+        let rohy = [Pos2::new(400.0, 320.0), Pos2::new(490.0, 330.0), Pos2::new(440.0, 380.0)];
+        for m in rohy.into_iter().chain([rohy[0]]) {
+            z.cas += 2.0;
+            z.najed(m);
+            z.tlacitko(m, true);
+            z.tlacitko(m, false);
+        }
+        z.snimek(vec![]);
+        let n = z.okno.pohled.upravy.plosina.as_ref().expect("návrh");
+        assert_eq!((n.body.len(), n.hotovo), (3, true));
+        assert!(n.plosina().is_some());
     }
 
     #[test]

@@ -1020,6 +1020,32 @@ fn zajisti_hladiny(v: &mut dyn Vykres, doc: &CadDocument, z: &ZaznamPovrchu) {
     }
 }
 
+/// Zapíše čáry plošiny (hrana, pata, nároží, hranice) na hladiny nového
+/// povrchu. Povrch z nich pak postaví `prestav`.
+pub fn zapis_plosinu(v: &mut dyn Vykres, n: &crate::spravce::NovaPlosina) -> Result<ZaznamPovrchu, String> {
+    use ocs_plugin_api::host::codec::entities::Polyline3D;
+    use ocs_plugin_api::host::codec::types::Vector3;
+    let doc = v.dokument()?;
+    let mut z = ZaznamPovrchu::novy(volne_id(&doc, &cogo::bez_diakritiky(&n.jmeno)), n.jmeno.clone(), false);
+    if let Some(p) = povrchy(&doc).into_iter().find(|p| p.id == n.styl_podle) {
+        (z.styl, z.interval, z.hlavni) = (p.styl, p.interval, p.hlavni);
+    }
+    zajisti_hladiny(v, &doc, &z);
+    let h = z.hladiny();
+    let cara = |b: &[[f64; 3]], uzavrit: bool, hladina: &str| {
+        let mut c = Polyline3D::from_points(b.iter().map(|q| Vector3::new(q[0], q[1], q[2])).collect());
+        if uzavrit {
+            c.close();
+        }
+        c.common.layer = hladina.into();
+        EntityType::Polyline3D(c)
+    };
+    let mut e = vec![cara(&n.hrana, true, &h.spojnice), cara(&n.pata, true, &h.spojnice), cara(&n.pata, true, &h.hranice)];
+    e.extend(n.narozi.iter().map(|u| cara(u, false, &h.spojnice)));
+    v.pridej(e)?;
+    Ok(z)
+}
+
 #[allow(dead_code)]
 pub struct Vysledek {
     pub povrch: Povrch,

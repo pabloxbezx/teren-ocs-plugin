@@ -224,6 +224,14 @@ impl Okno {
             }
             self.pohled.otisk = otisk;
         }
+        // nově zapsaná plošina se zapne, jakmile je ve výkrese
+        if let Some(p) = self.pohled.upravy.zapnout.as_ref().and_then(|j| stav.povrchy.iter().find(|p| p.jmeno == *j)) {
+            self.pohled.upravy.zapnout = None;
+            if !self.pohled.povrchy.contains(&p.id) {
+                self.pohled.povrchy.push(p.id.clone());
+                self.pohled.nacti();
+            }
+        }
         egui::Panel::left("p3d_nastaveni").default_size(220.0).resizable(false).show(ui, |ui| {
             self.nastaveni_3d(ui, stav);
         });
@@ -443,13 +451,46 @@ impl Okno {
         let cp0 = p.pitch.cos().max(0.2);
         let upravuji = p.upravy.zap && !stav.pracuji;
         let nastroj = if p.upravy.zap { p.upravy.nastroj } else { upravy3d::Nastroj::Vyber };
-        let kresli = nastroj != upravy3d::Nastroj::Vyber;
+        let vyber = nastroj == upravy3d::Nastroj::Vyber;
+        // plošina: tažení na prázdném místě = obdélník, na plošině = výška, jinak otáčení
+        if nastroj == upravy3d::Nastroj::Plosina {
+            let s = site[0];
+            if upravuji && resp.drag_started_by(PointerButton::Primary) {
+                let od = ui.input(|i| i.pointer.press_origin());
+                p.upravy.tah_plosiny = match &p.upravy.plosina {
+                    Some(n) if n.hotovo => {
+                        let obrys: Vec<Pos2> = n.body.iter().map(|q| promitni(p.yaw, p.pitch, p.zoom, p.pan, [(q[0] - s.pocatek.0) as f32, (q[1] - s.pocatek.1) as f32, n.z as f32])).collect();
+                        od.filter(|m| v_mnohouhelniku(&obrys, *m)).map(|_| upravy3d::TahPlosiny::Vyska)
+                    }
+                    Some(n) if !n.body.is_empty() => None,
+                    _ => p.pod_kurzorem.map(|q| upravy3d::TahPlosiny::Obdelnik([q[0] as f64 + s.pocatek.0, q[1] as f64 + s.pocatek.1])),
+                };
+            }
+            if let Some(t) = p.upravy.tah_plosiny {
+                if resp.dragged_by(PointerButton::Primary) {
+                    if t == upravy3d::TahPlosiny::Vyska {
+                        let dz = resp.drag_delta().y / (zaklad * p.zoom * ex * cp0);
+                        p.upravy.navrh().z -= dz as f64;
+                    }
+                } else {
+                    p.upravy.tah_plosiny = None;
+                    if let (upravy3d::TahPlosiny::Obdelnik(_), Some(n)) = (t, &mut p.upravy.plosina) {
+                        if resp.drag_stopped_by(PointerButton::Primary) && teren::plosina::plocha(&n.body) > 1.0 {
+                            n.uzavri(s);
+                        } else {
+                            n.body.clear();
+                        }
+                    }
+                }
+            }
+        }
+        let kresli = matches!(nastroj, upravy3d::Nastroj::Hrana | upravy3d::Nastroj::Rez) || p.upravy.tah_plosiny.is_some();
         let kreslim = kresli && upravuji && resp.dragged_by(PointerButton::Primary);
         if kresli && !resp.dragged_by(PointerButton::Primary) && !resp.drag_stopped_by(PointerButton::Primary) {
             p.upravy.kresleni = None;
             p.upravy.novy_rez = None;
         }
-        if upravuji && !kresli && resp.drag_started_by(PointerButton::Primary) {
+        if upravuji && vyber && resp.drag_started_by(PointerButton::Primary) {
             // táhnout jde jen předem vybraný bod, jinak levé tlačítko otáčí jako vždy
             if let Some(upravy3d::Cil::Vrchol(i)) = p.upravy.cil.filter(|c| p.upravy.vybrany_index(site[0]).map(upravy3d::Cil::Vrchol) == Some(*c)) {
                 let z = site[0].vrcholy[i][2];
@@ -704,11 +745,14 @@ impl Okno {
                         painter.circle_filled(pv[i].0, 4.5, MODRA);
                     }
                     if !ui.input(|i| i.pointer.any_down()) {
-                        p.upravy.cil = mys.filter(|_| upravuji).and_then(|m| upravy3d::najdi_cil(&pv, &s.troj, m)).filter(|c| !kresli || matches!(c, upravy3d::Cil::Vrchol(_)));
+                        p.upravy.cil = mys.filter(|_| upravuji).and_then(|m| upravy3d::najdi_cil(&pv, &s.troj, m)).filter(|c| vyber || (kresli && matches!(c, upravy3d::Cil::Vrchol(_))));
                     }
                     let na_povrchu = |q: [f64; 3]| proj([(q[0] - s.pocatek.0) as f32, (q[1] - s.pocatek.1) as f32, q[2] as f32]).0;
                     // kreslení hrany a řezu tahem
-                    if kresli && upravuji {
+                    if nastroj == upravy3d::Nastroj::Plosina {
+                        kresli_plosinu(ui, &painter, p, s, &resp, najeto.filter(|_| upravuji), &proj);
+                    }
+                    if matches!(nastroj, upravy3d::Nastroj::Hrana | upravy3d::Nastroj::Rez) && upravuji {
                         let od = ui.input(|i| i.pointer.press_origin());
                         let m = resp.interact_pointer_pos();
                         match nastroj {
@@ -811,7 +855,7 @@ impl Okno {
                         painter.galley(r.min + Vec2::splat(4.0), g, Color32::WHITE);
                     }
                     let u_kompasu = mys.is_some_and(|m| m.distance(rect.left_bottom() + Vec2::new(44.0, -44.0)) < 42.0);
-                    if upravuji && !kresli && resp.clicked() && !u_kompasu {
+                    if upravuji && vyber && resp.clicked() && !u_kompasu {
                         p.upravy.klik(stav, s);
                     }
                 }
@@ -906,6 +950,121 @@ impl Okno {
         let jmena: Vec<&str> = site.iter().map(|s| s.jmeno.as_str()).collect();
         let info = trf!("{} · {} trojúhelníků · {} bodů · převýšení ×{} · {:.2} – {:.2} m n. m.", "{} · {} triangles · {} points · exaggeration ×{} · {:.2} – {:.2} m a.s.l.", jmena.join(" + "), n_troj, n_bodu, p.prevyseni, zmin, zmax);
         painter.text(rect.left_bottom() + Vec2::new(90.0, -10.0), Align2::LEFT_BOTTOM, info, FontId::proportional(12.0), SEDA);
+    }
+}
+
+fn v_mnohouhelniku(p: &[Pos2], m: Pos2) -> bool {
+    let b: Vec<[f64; 2]> = p.iter().map(|q| [q.x as f64, q.y as f64]).collect();
+    teren::plosina::uvnitr(&b, [m.x as f64, m.y as f64])
+}
+
+/// Obrys, plošina se svahy a jejich zadávání myší.
+fn kresli_plosinu(ui: &egui::Ui, painter: &egui::Painter, p: &mut Pohled3D, s: &Sit3D, resp: &egui::Response, najeto: Option<[f64; 3]>, proj: &dyn Fn([f32; 3]) -> (Pos2, f32)) {
+    const ZLUTA: Color32 = Color32::from_rgb(255, 210, 80);
+    let na = |q: [f64; 3]| proj([(q[0] - s.pocatek.0) as f32, (q[1] - s.pocatek.1) as f32, q[2] as f32]).0;
+    let na_terenu = |q: [f64; 2]| na([q[0], q[1], s.povrch.vyska(q[0], q[1]).unwrap_or(s.z_min)]);
+    let mys = resp.interact_pointer_pos().or(resp.hover_pos());
+    let (sy, cy) = p.yaw.sin_cos();
+    if let (Some(upravy3d::TahPlosiny::Obdelnik(a)), Some(b)) = (p.upravy.tah_plosiny, najeto) {
+        // strany obdélníku jdou podle obrazovky
+        let (u, d) = ([cy as f64, -sy as f64], [b[0] - a[0], b[1] - a[1]]);
+        let k = d[0] * u[0] + d[1] * u[1];
+        let r = [u[0] * k, u[1] * k];
+        p.upravy.navrh().body = vec![a, [a[0] + r[0], a[1] + r[1]], [b[0], b[1]], [b[0] - r[0], b[1] - r[1]]];
+    }
+    let hotovo = p.upravy.plosina.as_ref().is_some_and(|n| n.hotovo);
+    if !hotovo {
+        let prvni = p.upravy.plosina.as_ref().and_then(|n| n.body.first()).map(|q| na_terenu(*q));
+        let u_prvniho = p.upravy.tah_plosiny.is_none() && prvni.zip(mys).is_some_and(|(a, m)| a.distance(m) < 11.0);
+        if let (true, Some(q)) = (resp.clicked_by(PointerButton::Primary), najeto) {
+            let n = p.upravy.navrh();
+            if (u_prvniho || resp.double_clicked()) && n.body.len() >= 3 {
+                n.uzavri(s);
+            } else if !u_prvniho {
+                n.body.push([q[0], q[1]]);
+            }
+        }
+        if let Some(n) = &p.upravy.plosina {
+            let mut b: Vec<[f64; 2]> = n.body.clone();
+            if let (None, Some(q)) = (p.upravy.tah_plosiny, najeto) {
+                b.push([q[0], q[1]]);
+            }
+            if b.len() > 1 {
+                // obrys leží na terénu
+                for i in 0..b.len() {
+                    let (a, c) = (b[i], b[(i + 1) % b.len()]);
+                    let l = (c[0] - a[0]).hypot(c[1] - a[1]).max(1e-9);
+                    let sila = if i + 1 == b.len() && p.upravy.tah_plosiny.is_none() { 1.0 } else { 2.5 };
+                    for u in s.povrch.rez(a, c) {
+                        painter.line_segment(u.map(|[t, z]| na([a[0] + (c[0] - a[0]) * t / l, a[1] + (c[1] - a[1]) * t / l, z])), Stroke::new(sila, ZLUTA));
+                    }
+                }
+            }
+            for q in &n.body {
+                painter.circle_filled(na_terenu(*q), 4.0, ZLUTA);
+            }
+        }
+        if let (true, Some(a)) = (u_prvniho, prvni) {
+            painter.circle_stroke(a, 9.0, Stroke::new(2.5, MODRA));
+        }
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        return;
+    }
+    let Some(n) = &mut p.upravy.plosina else { return };
+    n.prepocti(s);
+    let obrys: Vec<Pos2> = n.body.iter().map(|q| na([q[0], q[1], n.z])).collect();
+    let nad = p.upravy.tah_plosiny.is_some() || resp.hover_pos().is_some_and(|m| v_mnohouhelniku(&obrys, m));
+    if let Some(d) = n.plosina() {
+        let g: Vec<([f64; 3], Pos2, f32)> = (0..d.povrch.vrcholy.len())
+            .map(|i| {
+                let g = d.povrch.globalni(i);
+                let q = proj([(g.0 - s.pocatek.0) as f32, (g.1 - s.pocatek.1) as f32, g.2 as f32]);
+                ([g.0, g.1, g.2], q.0, q.1)
+            })
+            .collect();
+        let mut tri: Vec<(f32, [usize; 3])> = d.povrch.trojuhelniky.iter().map(|t| (t.iter().map(|&i| g[i].2).sum::<f32>(), *t)).collect();
+        tri.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut m = Mesh::default();
+        for (_, t) in tri {
+            let [a, b, c] = t.map(|i| g[i].1);
+            // odvrácené svahy nejsou vidět (na obrazovce míří osa y dolů)
+            if (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) >= 0.0 {
+                continue;
+            }
+            let zt = t.map(|i| g[i].0[2] - d.z);
+            let barva = if zt.iter().all(|z| z.abs() < 1e-6) {
+                Color32::from_rgb(198, 204, 214)
+            } else if zt.iter().sum::<f64>() > 0.0 {
+                upravy3d::BARVA_VYKOP
+            } else {
+                upravy3d::BARVA_NASYP
+            };
+            let i = m.vertices.len() as u32;
+            for q in [a, b, c] {
+                m.vertices.push(Vertex { pos: q, uv: egui::epaint::WHITE_UV, color: barva });
+            }
+            m.indices.extend_from_slice(&[i, i + 1, i + 2]);
+        }
+        painter.add(egui::Shape::mesh(m));
+        let cara = |b: &[[f64; 3]], c: Stroke| {
+            painter.add(egui::Shape::closed_line(b.iter().map(|q| na(*q)).collect(), c));
+        };
+        cara(&d.pata, Stroke::new(1.5, ZLUTA));
+        cara(&d.hrana, Stroke::new(2.0, if nad { MODRA } else { Color32::WHITE }));
+        for u in &d.narozi {
+            painter.line_segment(u.map(&na), Stroke::new(0.8, Color32::from_black_alpha(110)));
+        }
+        let stred = obrys.iter().fold(Vec2::ZERO, |a, q| a + q.to_vec2()) / obrys.len() as f32;
+        let text = trf!("Z {} m\nvýkop {} m³\nnásyp {} m³", "Z {} m\ncut {} m³\nfill {} m³", super::cz(d.z, 2), super::cz(d.vykop, 0), super::cz(d.nasyp, 0));
+        let galej = painter.layout_no_wrap(text, FontId::proportional(13.0), Color32::WHITE);
+        let r = egui::Rect::from_center_size(stred.to_pos2(), galej.size() + Vec2::splat(10.0));
+        painter.rect_filled(r, 5.0, Color32::from_rgba_unmultiplied(20, 20, 20, 215));
+        painter.galley(r.min + Vec2::splat(5.0), galej, Color32::WHITE);
+    } else {
+        painter.add(egui::Shape::closed_line(obrys, Stroke::new(2.5, CERVENA)));
+    }
+    if nad {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
     }
 }
 
