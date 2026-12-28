@@ -3,13 +3,30 @@
 **Survey points, terrain surfaces and contours for [Open CAD Studio](https://github.com/HakanSeven12/OpenCADStudio) – free and open source.**
 
 [![Latest release](https://img.shields.io/github/v/release/pabloxbezx/teren-ocs-plugin?label=release)](https://github.com/pabloxbezx/teren-ocs-plugin/releases/latest)
-[![Open CAD Studio 2026.52](https://img.shields.io/badge/Open%20CAD%20Studio-2026.52-2b6cb0)](https://github.com/HakanSeven12/OpenCADStudio/releases)
+[![Open CAD Studio 2026.53](https://img.shields.io/badge/Open%20CAD%20Studio-2026.53-2b6cb0)](https://github.com/HakanSeven12/OpenCADStudio/releases)
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](https://www.gnu.org/licenses/gpl-3.0.html)
 
 *Česky: [README.cs.md](README.cs.md)*
 
 > [!TIP]
-> ### 🆕 What's new in 1.7.1 · 22 December 2026
+> ### 🆕 What's new in 1.8.0 · 28 December 2026
+>
+> - **Open CAD Studio 2026.53.** Built for the current release; 1.7.x does
+>   not load in it, and 1.8.0 does not run in 2026.52 (stay on 1.7.1 there).
+> - **One surface, edited in Terén and in Open CAD Studio:** a native surface
+>   created with *Native OCS surface from Terén surface* now stays linked to
+>   its Terén surface. Swap an edge, add or delete a point or raise the
+>   surface with the Open CAD Studio commands, and *Take over edits from OCS*
+>   (ribbon and Prospector) brings the edits into the Terén surface. Surfaces
+>   with automatic recalculation take them over by themselves, and an edit
+>   undone in Open CAD Studio is removed from Terén too.
+> - **Prospector** shows the linked native surface, how many edits are
+>   waiting, and when the two surfaces differ.
+> - Edits made in Terén do not change the native surface: create it again.
+>   Native surfaces created with 1.7.x are not linked; create them again too.
+
+> [!NOTE]
+> ### What's new in 1.7.1 · 22 December 2026
 >
 > A bug-fix release for Open CAD Studio 2026.52, no new features.
 >
@@ -336,7 +353,7 @@ of surfaces to LandXML 1.2 or DXF and of points to text files.
 
 ## Try it in 2 minutes
 
-1. In Open CAD Studio 2026.52 open the **Plugin Manager**, find *Terén* and
+1. In Open CAD Studio 2026.53 open the **Plugin Manager**, find *Terén* and
    click Install. After a restart the **Terén** tab appears.
 2. Open the sample drawing
    [teren-sample.dwg](https://github.com/pabloxbezx/teren-ocs-plugin/raw/main/ukazka/teren-sample.dwg)
@@ -366,6 +383,7 @@ Manager offers the right one.
 
 | Open CAD Studio | Terén |
 |---|---|
+| 2026.53 | 1.8.0 |
 | 2026.52 | 1.7.0 – 1.7.1 |
 | 2026.51 | 1.6.0 |
 | 2026.49 | 1.5.1 – 1.5.2 |

@@ -7,7 +7,24 @@ ve výkrese, upravitelné a vždy jedním krokem Zpět.
 *English: [README.md](README.md)*
 
 > [!TIP]
-> ### 🆕 Novinky ve verzi 1.7.1 · 22. 12. 2026
+> ### 🆕 Novinky ve verzi 1.8.0 · 28. 12. 2026
+>
+> - **Pro Open CAD Studio 2026.53.** Terén 1.7.x se v něm nenačte; Terén
+>   1.8.0 zase nepoběží v Open CAD Studiu 2026.52 (tam zůstaňte u 1.7.1).
+> - **Jeden povrch, úpravy v Terénu i v Open CAD Studiu:** nativní povrch
+>   vytvořený nástrojem *Nativní povrch OCS z povrchu Terénu* zůstane
+>   propojený s povrchem Terénu. Když příkazy Open CAD Studia otočíte hranu,
+>   přidáte nebo smažete bod nebo povrch zvednete, *Převzít úpravy z OCS*
+>   (na pásu karet i v Prospektoru) je přenese do povrchu Terénu. Povrchy
+>   s automatickým přepočtem je převezmou samy a úprava vrácená v Open CAD
+>   Studiu zmizí i z Terénu.
+> - **Prospektor** ukazuje propojený nativní povrch, počet čekajících úprav
+>   a to, že se oba povrchy liší.
+> - Úpravy v Terénu nativní povrch nezmění: vytvořte ho znovu. Propojené
+>   nejsou ani nativní povrchy z verzí 1.7.x, i ty vytvořte znovu.
+
+> [!NOTE]
+> ### Novinky ve verzi 1.7.1 · 22. 12. 2026
 >
 > Opravná verze pro Open CAD Studio 2026.52, bez nových funkcí.
 >
@@ -191,6 +208,7 @@ kontroluje, že obě strany používají stejný formát dat výkresu):
 
 | Open CAD Studio | Terén |
 |---|---|
+| 2026.53 | 1.8.0 |
 | 2026.52 | 1.7.0 – 1.7.1 |
 | 2026.51 | 1.6.0 |
 | 2026.49 | 1.5.1 – 1.5.2 |
