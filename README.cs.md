@@ -7,7 +7,38 @@ ve výkrese, upravitelné a vždy jedním krokem Zpět.
 *English: [README.md](README.md)*
 
 > [!TIP]
-> ### 🆕 Novinky ve verzi 1.8.0 · 28. 12. 2026
+> ### 🆕 Novinky ve verzi 1.9.0 · 28. 12. 2026
+>
+> Pro Open CAD Studio 2026.53, stejně jako 1.8.0.
+>
+> - **Úpravy povrchu přímo v prohlížeči, ve 3D i ve 2D.** V prohlížeči 3D
+>   zapněte *Upravit povrch*; přepínač 2D / 3D ukáže terén shora. Ovládání
+>   pohledu myší zůstává stejné.
+>   - **Body a hrany:** klikněte na bod a táhněte ho nahoru nebo dolů, nebo
+>     výšku napište. Klik na hranu ji otočí; nová hrana se ukáže předem.
+>   - **Nakreslit hranu:** jedním tahem přejeďte po hřbetu nebo příkopu. Čára
+>     se chytá bodů a trojúhelníky se podél ní srovnají.
+>   - **Řez:** natáhněte čáru přes terén a body táhněte v řezu dole; kolečko
+>     posouvá řez do strany.
+>   - **Plošina a jáma:** nakreslete obrys a vytáhněte ho do výšky. Svahy se
+>     napojí na terén, výkop a násyp vidíte hned při tažení a výsledek se
+>     uloží jako nový povrch.
+> - **Kontrola povrchu:** najde vybočující body, hrany napříč hřbetem nebo
+>   údolím, ploché trojúhelníky a dlouhé trojúhelníky na okraji a ke každému
+>   nálezu nabídne opravu. *Projít jeden po druhém* ukáže každý nález před
+>   opravou a po ní.
+> - **Zaměření zůstává v bezpečí:** body, které mají v povrchu jinou výšku než
+>   v zaměření, jsou fialové a jde je vrátit po jednom i všechny najednou.
+>   Zaměřené body ve výkrese se nemění.
+> - **Upravit povrch ve výkrese:** jeden nástroj pro výšku bodu i otočení
+>   hrany, s náhledem hrany a vrstevnic.
+> - **Oprava: Zpět po úpravách trojúhelníků ve výkrese.** Všechny úpravy
+>   jedním nástrojem se teď zapíšou najednou a vrátí je jeden Ctrl+Z; dřív
+>   mohl povrch zmizet. Dokud nástroj běží, Ctrl+Z vrací poslední klik.
+> - Prospektor a prohlížeč se otevřou před oknem Open CAD Studia.
+
+> [!NOTE]
+> ### Novinky ve verzi 1.8.0 · 28. 12. 2026
 >
 > - **Pro Open CAD Studio 2026.53.** Terén 1.7.x se v něm nenačte; Terén
 >   1.8.0 zase nepoběží v Open CAD Studiu 2026.52 (tam zůstaňte u 1.7.1).
@@ -191,7 +222,7 @@ malé zaměření v lese s hotovým povrchem.
 | **Povrchy** | TIN (Delaunay) ze skupin bodů a objektů výkresu, spojnice (lomové hrany), hranice a díry, max. délka hrany. |
 | **Úpravy trojúhelníků** | Otočit, přidat a smazat hranu, smazat trojúhelník, přidat a odebrat bod – uloží se s povrchem, projeví se hned. |
 | **Zobrazení** | Vedlejší a hlavní vrstevnice s popisy, trojúhelníky, obrys, šipky spádu; styly povrchů. |
-| **Prohlížeč 3D** | Barvy podle výšky nebo sklonu, převýšení, vrstevnice a spojnice, uložení obrázku. |
+| **Prohlížeč 3D** | Barvy podle výšky nebo sklonu, převýšení, vrstevnice a spojnice, uložení obrázku. Úpravy povrchu ve 3D i shora, řez, plošina a jáma se svahy, kontrola povrchu s návrhy oprav. |
 | **Prospektor** | Jedno okno pro výběr, strom celého výkresu, nastavení, nápovědu a průvodce novým povrchem. |
 | **Export** | Povrch do LandXML 1.2 nebo DXF (3D plochy); body do textových souborů. |
 
@@ -208,7 +239,7 @@ kontroluje, že obě strany používají stejný formát dat výkresu):
 
 | Open CAD Studio | Terén |
 |---|---|
-| 2026.53 | 1.8.0 |
+| 2026.53 | 1.8.0 – 1.9.0 |
 | 2026.52 | 1.7.0 – 1.7.1 |
 | 2026.51 | 1.6.0 |
 | 2026.49 | 1.5.1 – 1.5.2 |

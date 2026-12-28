@@ -9,7 +9,39 @@
 *Česky: [README.cs.md](README.cs.md)*
 
 > [!TIP]
-> ### 🆕 What's new in 1.8.0 · 28 December 2026
+> ### 🆕 What's new in 1.9.0 · 28 December 2026
+>
+> For Open CAD Studio 2026.53, like 1.8.0.
+>
+> - **Edit the surface in the viewer, in 3D and in 2D.** Turn on *Edit
+>   surface* in the 3D viewer; the 2D / 3D switch shows the terrain from
+>   above. The mouse controls of the view stay as they were.
+>   - **Points and edges:** click a point, then drag it up or down or type
+>     the elevation. Click an edge to swap it; the new edge is shown first.
+>   - **Draw edge:** drag along a ridge or a ditch in one stroke. The line
+>     snaps to points and the triangles line up along it.
+>   - **Section:** draw a line across the terrain and drag the points in the
+>     section below; the wheel moves the section sideways.
+>   - **Platform and pit:** draw an outline and drag it to its elevation. The
+>     slopes meet the terrain, cut and fill are shown as you drag, and the
+>     result is saved as a new surface.
+> - **Surface check:** finds points that stick out, edges across a ridge or a
+>   valley, flat triangles and long triangles at the edge, each with a
+>   suggested fix. *Go through one by one* shows every finding before and
+>   after the fix.
+> - **The survey stays safe:** points whose surface elevation differs from
+>   the survey are marked in purple and can be restored one by one or all at
+>   once. The survey points in the drawing are not changed.
+> - **Edit surface in the drawing:** one tool for point elevations and edge
+>   swaps, with a preview of the edge and the contours.
+> - **Fix: undo after editing triangles in the drawing.** All edits made with
+>   one tool are now written together and one Ctrl+Z takes them back; before,
+>   the surface could disappear. While the tool runs, Ctrl+Z takes back the
+>   last click.
+> - The Prospector and the viewer open in front of Open CAD Studio.
+
+> [!NOTE]
+> ### What's new in 1.8.0 · 28 December 2026
 >
 > - **Open CAD Studio 2026.53.** Built for the current release; 1.7.x does
 >   not load in it, and 1.8.0 does not run in 2026.52 (stay on 1.7.1 there).
@@ -348,7 +380,8 @@ watercourses. Like point and surface styles they are stored in the drawing
 
 **Also:** point groups by plain-language rules, point styles with markers
 and labels by code or group, triangle edits (swap, add or delete an edge),
-moving points by grip, a 3D viewer coloured by elevation or slope, export
+moving points by grip, a 2D / 3D viewer coloured by elevation or slope with
+surface editing, a surface check, platforms and pits with slopes, export
 of surfaces to LandXML 1.2 or DXF and of points to text files.
 
 ## Try it in 2 minutes
@@ -383,7 +416,7 @@ Manager offers the right one.
 
 | Open CAD Studio | Terén |
 |---|---|
-| 2026.53 | 1.8.0 |
+| 2026.53 | 1.8.0 – 1.9.0 |
 | 2026.52 | 1.7.0 – 1.7.1 |
 | 2026.51 | 1.6.0 |
 | 2026.49 | 1.5.1 – 1.5.2 |

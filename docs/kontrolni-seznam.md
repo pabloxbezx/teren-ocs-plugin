@@ -9,6 +9,8 @@ z čistého výkresu a vymyšlených bodů (`python nastroje/body_testovaci.py`)
 - [ ] **Styl povrchu:** změna stylu v Prospektoru překreslí povrch.
 - [ ] **Posun bodu:** MOVE popisu i značky – bod se posune, žádný zdvojený popis.
 - [ ] **Úprava povrchu:** smazání hrany / trojúhelníku.
+- [ ] **Upravit povrch ve výkrese:** otočení hrany a výška bodu, Enter, jeden Ctrl+Z vrátí vše a povrch zůstane.
+- [ ] **Prohlížeč 3D a 2D:** otevře se před Open CAD Studiem; výška bodu tažením, hrana tahem, řez, průvodce nálezy, plošina jako nový povrch, Ctrl+Z.
 - [ ] **Zpět:** po každé úpravě Ctrl+Z vrátí celou úpravu.
 - [ ] **Trasa:** nakreslit (Kreslit vrcholy), tah vrcholu úchopem, Zpět.
 - [ ] **Pohled profilu:** nový pohled (styl Jednoduchý), niveleta, tah vrcholu nivelety – chytá se terénu (uchopování).
