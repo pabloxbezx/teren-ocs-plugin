@@ -108,6 +108,8 @@ struct Stav<'a> {
     povrch: Option<Povrch>,
     z: &'a mut ZaznamPovrchu,
     guid: Guid,
+    /// Hrany nativního povrchu po všech úpravách.
+    ocs: HashSet<(Uzel, Uzel)>,
 }
 
 impl Stav<'_> {
@@ -135,8 +137,54 @@ impl Stav<'_> {
         Ok([x, y, z])
     }
 
+    /// Smaže bod jako OCS: vnitřní vyjme ze sítě a okolí nechá, na okraji
+    /// povrchu se síť spočítá znovu bez něj.
+    fn vyjmi(&mut self, x: f64, y: f64) -> Result<[f64; 3], String> {
+        let v = self.vrchol(x, y)?;
+        let p = self.povrch()?;
+        let i = p.nejblizsi_vrchol(x, y, 0.01);
+        let uvnitr = i.is_some_and(|i| p.okoli_vrcholu(i).is_some());
+        if !uvnitr && p.povinne_hrany.iter().any(|&(a, b)| Some(a) == i || Some(b) == i) {
+            return Err(tr("bod drží hranice nebo díra povrchu; upravte v Terénu její čáru", "the point is held by the surface boundary or a hole; edit its line in Terén").into());
+        }
+        let bod = [v[0], v[1]];
+        self.pridej(if uvnitr { Editace::VyjmoutBod(bod) } else { Editace::OdebratBod(bod) }, true);
+        Ok(v)
+    }
+
     fn hrana(&mut self, x: f64, y: f64) -> Result<(usize, usize), String> {
         self.povrch()?.nejblizsi_hrana(x, y).map(|h| h.0).ok_or_else(|| tr("povrch Terénu tam nemá hranu", "the Terén surface has no edge there").to_string())
+    }
+
+    /// Hrana, kterou OCS otočilo. Když je jich ke kliknutí stejně blízko víc
+    /// (nejblíž je společný vrchol), je to ta, kterou nativní povrch už nemá.
+    fn otocena_hrana(&mut self, x: f64, y: f64) -> Result<(usize, usize), String> {
+        let prvni = self.hrana(x, y)?;
+        let p = self.povrch.as_ref().ok_or_else(String::new)?;
+        let g = |i: usize| {
+            let (x, y, _) = p.globalni(i);
+            (x, y)
+        };
+        let odstup = |(a, b): (usize, usize)| {
+            let (a, b) = (g(a), g(b));
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let t = (((x - a.0) * dx + (y - a.1) * dy) / (dx * dx + dy * dy).max(1e-12)).clamp(0.0, 1.0);
+            (a.0 + t * dx - x).hypot(a.1 + t * dy - y)
+        };
+        let zmizela = |(a, b): (usize, usize)| !self.ocs.contains(&hrana_uzlu(uzel(g(a).0, g(a).1), uzel(g(b).0, g(b).1)));
+        if zmizela(prvni) {
+            return Ok(prvni);
+        }
+        let mez = odstup(prvni) + 1e-6;
+        let mut stejne: Vec<(usize, usize)> = p
+            .trojuhelniky
+            .iter()
+            .flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])])
+            .map(|(a, b)| (a.min(b), a.max(b)))
+            .filter(|&h| odstup(h) <= mez && zmizela(h) && p.clone().otoc_hranu(h.0, h.1).is_ok())
+            .collect();
+        stejne.sort_unstable();
+        Ok(stejne.first().copied().unwrap_or(prvni))
     }
 
     fn konce(&mut self, (a, b): (usize, usize)) -> Result<([f64; 2], [f64; 2]), String> {
@@ -149,12 +197,8 @@ impl Stav<'_> {
     /// dobře a po smazání bodu může Terén zvolit jinou než OCS. Otočí hrany,
     /// které vznikly až přepočtem (nejsou v `puvodni`) a OCS má druhou
     /// úhlopříčku. Hrany, které se nezměnily, nechá – mohl je upravit uživatel.
-    fn srovnej_hrany(&mut self, puvodni: &HashSet<(Uzel, Uzel)>, nativni: &[[[f64; 3]; 3]]) -> Result<(), String> {
-        let ocs: HashSet<(Uzel, Uzel)> = nativni
-            .iter()
-            .flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])])
-            .map(|(a, b)| hrana_uzlu(uzel(a[0], a[1]), uzel(b[0], b[1])))
-            .collect();
+    fn srovnej_hrany(&mut self, puvodni: &HashSet<(Uzel, Uzel)>) -> Result<(), String> {
+        let ocs = self.ocs.clone();
         // jedno otočení může umožnit další
         for _ in 0..10 {
             let p = self.povrch()?;
@@ -195,28 +239,31 @@ impl Stav<'_> {
     fn proved(&mut self, op: &TinOperation) -> Result<(), String> {
         match op {
             TinOperation::SwapEdge(p) => {
-                let (a, b) = self.hrana(p.x, p.y)?;
+                let (a, b) = self.otocena_hrana(p.x, p.y)?;
                 let (ka, kb) = self.konce((a, b))?;
                 self.povrch()?.otoc_hranu(a, b).map_err(String::from)?;
                 self.pridej(Editace::OtocitHranu(ka, kb), false);
             }
             TinOperation::AddVertex(p) => {
-                // mimo povrch nemá co rozdělit – přidá se jako obyčejný bod
+                // mimo povrch nemá co rozdělit – přidá se jako obyčejný bod;
+                // za hranicí a v díře OCS povrch nezmění
                 let uvnitr = self.povrch()?.trojuhelnik_v_bode(p.x, p.y).is_some();
+                let v = |c: &Vec<[f64; 2]>| teren::povrch::uvnitr(c, p.x, p.y);
+                if !uvnitr && (self.def.diry.iter().any(v) || !(self.def.hranice.is_empty() || self.def.hranice.iter().any(v))) {
+                    return Err(tr("bod leží za hranicí povrchu nebo v díře", "the point lies outside the surface boundary or in a hole").into());
+                }
                 let bod = [p.x, p.y, p.z];
                 self.pridej(if uvnitr { Editace::VlozitBod(bod) } else { Editace::PridatBod(bod) }, true);
             }
             TinOperation::DeleteVertex(p) => {
-                let v = self.vrchol(p.x, p.y)?;
-                self.pridej(Editace::OdebratBod([v[0], v[1]]), true);
+                self.vyjmi(p.x, p.y)?;
             }
             TinOperation::VertexElevation(p) => {
                 let v = self.vrchol(p.x, p.y)?;
                 self.pridej(Editace::VlozitBod([v[0], v[1], p.z]), true);
             }
             TinOperation::MoveVertex { from, to } => {
-                let v = self.vrchol(from.x, from.y)?;
-                self.pridej(Editace::OdebratBod([v[0], v[1]]), true);
+                let v = self.vyjmi(from.x, from.y)?;
                 self.pridej(Editace::VlozitBod([to.x, to.y, v[2]]), true);
             }
             TinOperation::AddLine(a, b) => {
@@ -266,11 +313,16 @@ pub fn prevezmi(doc: &CadDocument, z: &mut ZaznamPovrchu) -> Result<Prevzeti, St
         return Ok(r);
     }
     let def = povrchy::definice(doc, z).definice;
-    // smazání bodu Terén počítá celou síť znovu, OCS jen opraví okolí
+    // po smazání bodu nemusí být úhlopříčky v okolí stejné jako v OCS
     let mazani = zm.nove.iter().rev().find(|n| matches!(n.1, TinOperation::DeleteVertex(_) | TinOperation::MoveVertex { .. })).map(|n| n.0);
     let puvodni = mazani.and_then(|_| Povrch::z_definice(&def, 0.001).ok()).map(|p| hrany(&p));
-    let nativni = z.vazba.as_ref().map(|v| v.handle);
-    let mut stav = Stav { def, povrch: None, z, guid: [0; 16] };
+    let nativni = z.vazba.as_ref().map(|v| crate::povrch_ocs::trojuhelniky(doc, v.handle)).unwrap_or_default();
+    let ocs = nativni
+        .iter()
+        .flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])])
+        .map(|(a, b)| hrana_uzlu(uzel(a[0], a[1]), uzel(b[0], b[1])))
+        .collect();
+    let mut stav = Stav { def, povrch: None, z, guid: [0; 16], ocs };
     for (guid, op) in &zm.nove {
         stav.guid = *guid;
         match stav.proved(op) {
@@ -278,9 +330,9 @@ pub fn prevezmi(doc: &CadDocument, z: &mut ZaznamPovrchu) -> Result<Prevzeti, St
             Err(duvod) => r.nejde.push(format!("{} – {duvod}", nazev(op))),
         }
     }
-    if let (Some(guid), Some(puvodni), Some(h)) = (mazani, puvodni, nativni) {
+    if let (Some(guid), Some(puvodni)) = (mazani, puvodni) {
         stav.guid = guid;
-        stav.srovnej_hrany(&puvodni, &crate::povrch_ocs::trojuhelniky(doc, h))?;
+        stav.srovnej_hrany(&puvodni)?;
     }
     Ok(r)
 }
@@ -485,11 +537,12 @@ mod testy {
 
     /// Zvlněný terén 6 × 6 bodů, povrch Terénu a z něj propojený nativní povrch.
     fn propojeny() -> (Pamet, ZaznamPovrchu, Handle) {
-        propojeny_s(2.5)
+        propojeny_s(2.5, false)
     }
 
     /// `rozptyl` 0 = pravidelná mřížka (triangulace není jednoznačná).
-    fn propojeny_s(rozptyl: f64) -> (Pamet, ZaznamPovrchu, Handle) {
+    /// `ohraniceny` přidá hranici, díru a spojnici přes obě.
+    fn propojeny_s(rozptyl: f64, ohraniceny: bool) -> (Pamet, ZaznamPovrchu, Handle) {
         c3d::set_surface_engine(&Vypocet);
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1032;
@@ -507,6 +560,22 @@ mod testy {
         }
         let mut v = Pamet { doc, zpravy: Vec::new(), kroky: 0 };
         let mut z = ZaznamPovrchu::novy("T".into(), "Terén".into(), true);
+        if ohraniceny {
+            let hl = z.hladiny();
+            let ctverec = |a: f64, b: f64| vec![[a + 0.7, a + 0.4], [b + 0.3, a - 0.6], [b - 0.4, b + 0.9], [a - 0.2, b - 0.8]];
+            for (hladina, body, uzavrit) in [
+                (hl.hranice, ctverec(6.0, 45.0), true),
+                (hl.diry, ctverec(18.0, 31.0), true),
+                (hl.spojnice, vec![[2.0, 13.0], [26.0, 23.5], [48.0, 37.0]], false),
+            ] {
+                let mut c = ocs_plugin_api::host::acadrust::entities::Polyline3D::from_points(body.iter().map(|q| Vector3::new(X0 + q[0], Y0 + q[1], 301.0)).collect());
+                if uzavrit {
+                    c.close();
+                }
+                c.common.layer = hladina;
+                v.doc.add_entity(EntityType::Polyline3D(c)).unwrap();
+            }
+        }
         povrchy::prestav(&mut v, &mut z).unwrap();
         let doc = v.dokument().unwrap();
         v.kroky = 0;
@@ -649,10 +718,68 @@ mod testy {
         serie_uprav(0.0);
     }
 
+    /// Úpravy uvnitř povrchu s hranicí, dírou a spojnicí se převezmou přesně,
+    /// na hraničních čarách a za nimi se ohlásí, že převzít nejdou.
+    fn serie_s_hranici(rozptyl: f64) {
+        let mut nahoda = 777u64;
+        let mut r = move || {
+            nahoda = nahoda.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (nahoda >> 33) as f64 / (1u64 << 31) as f64
+        };
+        let (zaklad, _, h) = propojeny_s(rozptyl, true);
+        let plocha = sit(&zaklad).statistika().plocha_2d;
+        let (mut prevzate, mut odmitnute) = (0, 0);
+        for i in 0..40 {
+            let mut v = Pamet { doc: zaklad.doc.clone(), zpravy: Vec::new(), kroky: 0 };
+            for krok in 0..3 {
+                let p = sit(&v);
+                let (x, y) = (X0 + 4.0 + r() * 44.0, Y0 + 4.0 + r() * 44.0);
+                let q = vrchol_ocs(&v, h, x, y);
+                let k = p.nejblizsi_vrchol(q.x, q.y, 0.01).unwrap();
+                let uvnitr = p.trojuhelnik_v_bode(x, y).is_some();
+                let (op, jde) = match (i + krok) % 4 {
+                    0 => (TinOperation::SwapEdge(Vector2::new(x, y)), {
+                        // za koncem hrany je stejně blízko i jiná, třeba hrana díry
+                        let (hrana, d) = p.nejblizsi_hrana(x, y).unwrap();
+                        uvnitr && p.clone().otoc_hranu(hrana.0, hrana.1).is_ok() && d < (q.x - x).hypot(q.y - y) - 1e-6
+                    }),
+                    1 => (TinOperation::AddVertex(Vector3::new(x, y, 300.0 + r() * 5.0)), uvnitr),
+                    2 => (TinOperation::DeleteVertex(Vector2::new(q.x, q.y)), p.okoli_vrcholu(k).is_some()),
+                    _ => (TinOperation::VertexElevation(Vector3::new(q.x, q.y, 300.0 + r() * 5.0)), true),
+                };
+                let swap = matches!(op, TinOperation::SwapEdge(_));
+                let popis = format!("{i}/{krok} {op:?}");
+                uprav_v_ocs(&mut v, h, op);
+                let (z, t) = prevezmi_vse(&mut v);
+                assert!((z.stat.plocha_2d - plocha).abs() < 1e-6, "okraj se posunul: {popis}");
+                if jde {
+                    prevzate += 1;
+                    assert!(shodne(&crate::povrch_ocs::povrch(&v.doc, h).unwrap(), &z.stat), "{popis} {t}");
+                } else {
+                    odmitnute += 1;
+                    assert!(swap || z.upravy.len() <= krok, "nemá se převzít: {popis} {:?}", z.upravy);
+                    // dál se s odlišným nativním povrchem nedá porovnávat
+                    break;
+                }
+            }
+        }
+        assert!(prevzate >= 30 && odmitnute >= 5, "{prevzate} {odmitnute}");
+    }
+
+    #[test]
+    fn serie_uprav_s_hranici() {
+        serie_s_hranici(2.5);
+    }
+
+    #[test]
+    fn serie_uprav_s_hranici_v_mrizce() {
+        serie_s_hranici(0.0);
+    }
+
     /// Hrana otočená v Terénu po vytvoření nativního povrchu při převzetí zůstane.
     #[test]
     fn vlastni_otoceni_v_terenu_zustane() {
-        let (mut v, _, h) = propojeny_s(0.0);
+        let (mut v, _, h) = propojeny_s(0.0, false);
         let s = otocitelna(&v);
         let mut p = sit(&v);
         let (a, b) = p.nejblizsi_hrana(s.x, s.y).unwrap().0;
@@ -674,7 +801,7 @@ mod testy {
             nahoda = nahoda.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             (nahoda >> 33) as f64 / (1u64 << 31) as f64
         };
-        let (zaklad, _, h) = propojeny_s(rozptyl);
+        let (zaklad, _, h) = propojeny_s(rozptyl, false);
         let (mut stejne, mut ruzne) = ([0; 4], Vec::new());
         for i in 0..80 {
             let mut v = Pamet { doc: zaklad.doc.clone(), zpravy: Vec::new(), kroky: 0 };

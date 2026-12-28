@@ -60,6 +60,9 @@ pub enum Editace {
     /// kterém leží, ostatní trojúhelníky nechá. Na místě vrcholu mu dá
     /// novou výšku. Tak body přidává Open CAD Studio.
     VlozitBod([f64; 3]),
+    /// Vyjme vnitřní vrchol z hotové sítě a zalepí jen díru po něm, ostatní
+    /// trojúhelníky i okraj nechá. Tak body maže Open CAD Studio.
+    VyjmoutBod([f64; 2]),
 }
 
 impl Editace {
@@ -74,6 +77,7 @@ impl Editace {
             Editace::SmazatHranu([x1, y1], [x2, y2]) => format!("SH;{x1};{y1};{x2};{y2}"),
             Editace::Zvednout(d) => format!("ZV;{d}"),
             Editace::VlozitBod([x, y, z]) => format!("VB;{x};{y};{z}"),
+            Editace::VyjmoutBod([x, y]) => format!("YB;{x};{y}"),
         }
     }
 
@@ -89,6 +93,7 @@ impl Editace {
             ("PH", [a, b, c, d]) => Editace::PridatHranu([*a, *b], [*c, *d]),
             ("SH", [a, b, c, d]) => Editace::SmazatHranu([*a, *b], [*c, *d]),
             ("VB", [x, y, z]) => Editace::VlozitBod([*x, *y, *z]),
+            ("YB", [x, y]) => Editace::VyjmoutBod([*x, *y]),
             ("ZV", [d]) if d.is_finite() => Editace::Zvednout(*d),
             _ => return None,
         })
@@ -104,6 +109,7 @@ impl Editace {
             Editace::SmazatHranu(..) => tr("smazání hrany", "edge deletion"),
             Editace::Zvednout(_) => tr("zvednutí povrchu", "surface raise"),
             Editace::VlozitBod(_) => tr("vložení bodu do trojúhelníku", "point inserted into a triangle"),
+            Editace::VyjmoutBod(_) => tr("vyjmutí bodu ze sítě", "point taken out of the mesh"),
         }
     }
 
@@ -112,7 +118,7 @@ impl Editace {
         Some(match self {
             Editace::Zvednout(_) => return None,
             Editace::PridatBod([x, y, _]) | Editace::VlozitBod([x, y, _]) => [*x, *y],
-            Editace::OdebratBod(p) | Editace::SmazatTrojuhelnik(p) => *p,
+            Editace::OdebratBod(p) | Editace::SmazatTrojuhelnik(p) | Editace::VyjmoutBod(p) => *p,
             Editace::OtocitHranu(a, b) | Editace::PridatHranu(a, b) | Editace::SmazatHranu(a, b) => {
                 [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]
             }
@@ -316,7 +322,9 @@ impl Povrch {
         if def.hranice.is_empty() && def.diry.is_empty() {
             return Self::z_definice_vnitrni(def, tolerance_duplicit);
         }
-        let bez_hranic = Definice { hranice: Vec::new(), diry: Vec::new(), ..def.clone() };
+        let mut bez_hranic = Definice { hranice: Vec::new(), diry: Vec::new(), ..def.clone() };
+        // otočené hrany, vložené a vyjmuté body mění jen hotovou síť, ne její okraj
+        bez_hranic.editace.retain(|e| !matches!(e, Editace::OtocitHranu(..) | Editace::VlozitBod(_) | Editace::VyjmoutBod(_)));
         let prvni = Self::z_definice_vnitrni(&bez_hranic, tolerance_duplicit)?;
         let mut def2 = def.clone();
         for polygon in def.hranice.iter().chain(def.diry.iter()) {
@@ -625,6 +633,10 @@ impl Povrch {
                         .any(|e| matches!(e, Editace::OdebratBod(o) if (o[0] - p[0]).hypot(o[1] - p[1]) <= TOL_EDITACE));
                     odebrany || povrch.vloz_bod(*p, &mut volne)
                 }
+                Editace::VyjmoutBod(p) => match povrch.nejblizsi_vrchol(p[0], p[1], TOL_EDITACE) {
+                    Some(i) => povrch.vyjmi_vrchol(i, &mut volne),
+                    None => false,
+                },
                 Editace::SmazatTrojuhelnik(p) => povrch.smaz_trojuhelnik_global(p[0], p[1]),
                 Editace::SmazatHranu(a, b) => povrch.smaz_hranu_global(*a, *b),
                 Editace::PridatBod(_) | Editace::OdebratBod(_) | Editace::PridatHranu(..) | Editace::Zvednout(_) => true,
@@ -643,8 +655,10 @@ impl Povrch {
     }
 
     fn najdi_vrchol_lok(&self, x: f64, y: f64, tol: f64) -> Option<usize> {
+        // vyjmutý vrchol v seznamu zůstává, jen ho nemá žádný trojúhelník
+        let pouzite = self.pouzite_vrcholy();
         let mut nejlepsi: Option<(usize, f64)> = None;
-        for (i, v) in self.vrcholy.iter().enumerate() {
+        for (i, v) in self.vrcholy.iter().enumerate().filter(|(i, _)| pouzite[*i]) {
             let d = (v.x - x).hypot(v.y - y);
             if d <= tol && nejlepsi.is_none_or(|(_, n)| d < n) {
                 nejlepsi = Some((i, d));
@@ -807,6 +821,87 @@ impl Povrch {
             self.trojuhelniky.push([a, b, n]);
             volne.extend([klic(a, n), klic(b, n)]);
         }
+        true
+    }
+
+    /// Obvod trojúhelníků kolem vrcholu proti směru hodin; `None`, když vrchol
+    /// leží na okraji povrchu (trojúhelníky ho neobklopují celý).
+    pub fn okoli_vrcholu(&self, i: usize) -> Option<Vec<usize>> {
+        let mut dalsi: HashMap<usize, usize> = HashMap::new();
+        for t in &self.trojuhelniky {
+            if let Some(k) = t.iter().position(|&v| v == i) {
+                let pt = |i: usize| (self.vrcholy[i].x, self.vrcholy[i].y);
+                let (mut a, mut b) = (t[(k + 1) % 3], t[(k + 2) % 3]);
+                if orient(pt(i), pt(a), pt(b)) < 0.0 {
+                    std::mem::swap(&mut a, &mut b);
+                }
+                if dalsi.insert(a, b).is_some() {
+                    return None;
+                }
+            }
+        }
+        let prvni = *dalsi.keys().min()?;
+        let mut obvod = vec![prvni];
+        loop {
+            let n = *dalsi.get(obvod.last()?)?;
+            if n == prvni {
+                break;
+            }
+            if obvod.len() >= dalsi.len() {
+                return None;
+            }
+            obvod.push(n);
+        }
+        (obvod.len() == dalsi.len() && obvod.len() >= 3).then_some(obvod)
+    }
+
+    /// Vyjme vnitřní vrchol a díru vyplní trojúhelníky podle Delaunayova
+    /// pravidla. Vrací `false` (a nic nezmění), když to nejde.
+    pub fn vyjmi_vrchol(&mut self, i: usize, volne: &mut HashSet<(usize, usize)>) -> bool {
+        let Some(mut obvod) = self.okoli_vrcholu(i) else { return false };
+        let pt = |i: usize| (self.vrcholy[i].x, self.vrcholy[i].y);
+        let stred = pt(i);
+        let mut nove: Vec<[usize; 3]> = Vec::new();
+        let mut uhlopricky: Vec<(usize, usize)> = Vec::new();
+        while obvod.len() > 3 {
+            let n = obvod.len();
+            // „ucho“, od jehož opsané kružnice je vyjmutý bod nejdál vně, je
+            // Delaunayův trojúhelník; uvnitř ucha nesmí ležet jiný vrchol
+            let mut nej: Option<(usize, f64)> = None;
+            for k in 0..n {
+                let (ia, ib, ic) = (obvod[(k + n - 1) % n], obvod[k], obvod[(k + 1) % n]);
+                let (a, b, c) = (pt(ia), pt(ib), pt(ic));
+                let plocha = orient(a, b, c);
+                if plocha <= 1e-9 {
+                    continue;
+                }
+                let uvnitr = |p: (f64, f64)| orient(a, b, p) > 0.0 && orient(b, c, p) > 0.0 && orient(c, a, p) > 0.0;
+                if obvod.iter().any(|&v| v != ia && v != ib && v != ic && uvnitr(pt(v))) {
+                    continue;
+                }
+                let m = |p: (f64, f64)| {
+                    let (x, y) = (p.0 - stred.0, p.1 - stred.1);
+                    (x, y, x * x + y * y)
+                };
+                let (a, b, c) = (m(a), m(b), m(c));
+                let det = a.0 * (b.1 * c.2 - b.2 * c.1) - a.1 * (b.0 * c.2 - b.2 * c.0) + a.2 * (b.0 * c.1 - b.1 * c.0);
+                let mocnost = -det / plocha;
+                if nej.is_none_or(|(_, m)| mocnost > m + 1e-9) {
+                    nej = Some((k, mocnost));
+                }
+            }
+            let Some((k, _)) = nej else { return false };
+            let (a, c) = (obvod[(k + n - 1) % n], obvod[(k + 1) % n]);
+            nove.push([a, obvod[k], c]);
+            uhlopricky.push(klic(a, c));
+            obvod.remove(k);
+        }
+        nove.push([obvod[0], obvod[1], obvod[2]]);
+        self.trojuhelniky.retain(|t| !t.contains(&i));
+        self.trojuhelniky.extend(nove);
+        self.povinne_hrany.retain(|&(a, b)| a != i && b != i);
+        volne.retain(|&(a, b)| a != i && b != i);
+        volne.extend(uhlopricky);
         true
     }
 
@@ -1206,6 +1301,39 @@ mod testy {
         assert!((po.vyska(4.5, 4.4).unwrap() - 299.5).abs() < 1e-6);
         assert!(po.hlaseni.nepouzite_editace.is_empty());
         assert_eq!(Editace::precti(&Editace::Zvednout(-0.25).zapis()), Some(Editace::Zvednout(-0.25)));
+    }
+
+    #[test]
+    fn vyjmuti_bodu_nemeni_okraj() {
+        let (x0, y0) = (-823000.0, -1070000.0);
+        let mut def = Definice {
+            body: mrizka(9, 1.0, x0, y0),
+            hranice: vec![vec![[x0 + 0.62, y0 + 0.43], [x0 + 7.41, y0 + 0.27], [x0 + 7.16, y0 + 7.61], [x0 + 0.74, y0 + 7.39]]],
+            ..Default::default()
+        };
+        let pred = Povrch::z_definice(&def, 0.001).unwrap();
+        // bod hned vedle hranice
+        let bod = [x0 + 1.0, y0 + 4.0];
+        let e = Editace::VyjmoutBod(bod);
+        assert_eq!(Editace::precti(&e.zapis()), Some(e.clone()));
+        def.editace = vec![e.clone()];
+        let p = Povrch::z_definice(&def, 0.001).unwrap();
+        assert!(p.hlaseni.nepouzite_editace.is_empty());
+        assert_eq!(p.trojuhelniky.len(), pred.trojuhelniky.len() - 2);
+        assert!(p.nejblizsi_vrchol(bod[0], bod[1], 0.01).is_none());
+        assert!((p.statistika().plocha_2d - pred.statistika().plocha_2d).abs() < 1e-9);
+        assert_eq!(p.obrys()[0].len(), pred.obrys()[0].len(), "okraj zůstal");
+        // na stejné místo jde bod zase vložit a znovu vyjmout
+        def.editace = vec![e.clone(), Editace::VlozitBod([bod[0], bod[1], 9.0]), e.clone()];
+        let q = Povrch::z_definice(&def, 0.001).unwrap();
+        assert!(q.hlaseni.nepouzite_editace.is_empty());
+        assert_eq!(q.trojuhelniky.len(), p.trojuhelniky.len());
+        def.editace.pop();
+        assert!((Povrch::z_definice(&def, 0.001).unwrap().vyska(bod[0], bod[1]).unwrap() - 9.0).abs() < 1e-9);
+        // vrchol na okraji takhle vyjmout nejde
+        def.hranice.clear();
+        def.editace = vec![Editace::VyjmoutBod([x0, y0 + 4.0])];
+        assert_eq!(Povrch::z_definice(&def, 0.001).unwrap().hlaseni.nepouzite_editace, vec![0]);
     }
 
     #[test]
