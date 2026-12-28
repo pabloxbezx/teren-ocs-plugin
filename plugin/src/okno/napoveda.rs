@@ -112,7 +112,7 @@ const TEMATA: &[Tema] = &[
         oddil: "Ovládání",
         nazev: "Prohlížeč 3D",
         text: &[
-            "Ovládání jako v SolidWorksu:",
+            "Ovládání myší a klávesami:",
             "Prostřední tlačítko – otáčení kolem místa pod kurzorem; levé tlačítko také otáčí.",
             "Ctrl + prostřední (nebo pravé) – posun; Shift + prostřední – zoom; kolečko – zoom ke kurzoru.",
             "Dvojklik prostředním nebo F – celý povrch; dvojklik – vycentrovat místo; Ctrl + dvojklik – ukázat ve výkrese.",

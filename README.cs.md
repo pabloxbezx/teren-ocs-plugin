@@ -632,7 +632,7 @@ Přehlednější Prospektor:
 
 ### Novinky ve verzi 0.9.1
 
-- **Prohlížeč 3D ovládaný jako SolidWorks**: prostřední tlačítko otáčí kolem
+- **Nové ovládání prohlížeče 3D**: prostřední tlačítko otáčí kolem
   místa pod kurzorem (žlutý křížek), Ctrl + prostřední / pravé posouvá,
   Shift + prostřední zoomuje, kolečko přibližuje ke kurzoru a oddaluje od
   středu, dvojklik prostředním nebo F = celý povrch, dvojklik = vycentrovat

@@ -95,7 +95,7 @@ pub static DVOJICE: &[(&str, &str)] = &[
     ("klikejte na body a hrany · Enter = konec", "click points and edges · Enter = finish"),
     ("Otočit hranu – prohodí společnou hranu dvou trojúhelníků aktivního povrchu.", "Swap edge – swaps the shared edge of two triangles of the active surface."),
     ("Ovládání", "Controls"),
-    ("Ovládání jako v SolidWorksu:", "Controls as in SolidWorks:"),
+    ("Ovládání myší a klávesami:", "Mouse and keyboard controls:"),
     ("Označení šachet", "Manhole labels"),
     ("P", "R"),
     ("PENZD – číslo, E, N, Z, popis", "PENZD – number, E, N, Z, description"),

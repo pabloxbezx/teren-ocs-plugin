@@ -354,7 +354,7 @@ impl Okno {
         ui.add_space(10.0);
         ui.label(
             RichText::new(
-                tr("Ovládání jako v SolidWorksu:\n\
+                tr("Ovládání myší a klávesami:\n\
                  Prostřední tl. – otáčení kolem místa pod kurzorem\n\
                  Ctrl + prostřední / pravé – posun\n\
                  Shift + prostřední – zoom\n\
@@ -364,7 +364,7 @@ impl Okno {
                  Dvojklik – vycentrovat místo\n\
                  Ctrl + dvojklik – ukázat ve výkrese\n\
                  Šipky – otáčení po 15°, Shift 90°\n\
-                 Ctrl + šipky – posun, Z / Shift+Z – zoom", "Controls as in SolidWorks:\nMiddle button – orbit around the point under the cursor\nCtrl + middle / right – pan\nShift + middle – zoom\nWheel – zoom to cursor\nLeft button – also orbit\nMiddle double-click / F – whole surface\nDouble-click – centre the point\nCtrl + double-click – show in the drawing\nArrows – rotate by 15°, Shift 90°\nCtrl + arrows – pan, Z / Shift+Z – zoom"),
+                 Ctrl + šipky – posun, Z / Shift+Z – zoom", "Mouse and keyboard controls:\nMiddle button – orbit around the point under the cursor\nCtrl + middle / right – pan\nShift + middle – zoom\nWheel – zoom to cursor\nLeft button – also orbit\nMiddle double-click / F – whole surface\nDouble-click – centre the point\nCtrl + double-click – show in the drawing\nArrows – rotate by 15°, Shift 90°\nCtrl + arrows – pan, Z / Shift+Z – zoom"),
             )
             .small()
             .color(SEDA),
@@ -430,7 +430,7 @@ impl Okno {
         };
         let stred_modelu = [cx, cy, cz];
 
-        // ── ovládání (jako SolidWorks) ──
+        // ── ovládání ──
         let (mods, klavesy) = ui.input(|i| {
             let k = |key: egui::Key| i.key_pressed(key);
             (
